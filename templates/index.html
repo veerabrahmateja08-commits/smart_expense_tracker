@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Expense Tracker AI</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+<section id="authPanel" class="auth-panel">
+    <div class="auth-card">
+        <div class="brand-mark">₹</div>
+        <h1>Smart Expense Tracker</h1>
+        <p id="authMessage">Sign in to open your private dashboard.</p>
+        <form id="authForm">
+            <label for="authEmail">Email</label>
+            <input id="authEmail" type="email" autocomplete="email" required>
+            <label for="authPassword">Password</label>
+            <input id="authPassword" type="password" autocomplete="current-password" minlength="8" required>
+            <button id="authSubmit" type="submit">Sign in</button>
+        </form>
+        <div class="auth-actions">
+            <button type="button" id="registerBtn" class="secondary-btn">Create account</button>
+            <button type="button" id="forgotBtn" class="secondary-btn">Forgot password?</button>
+        </div>
+    </div>
+</section>
+
+<header class="topbar hidden" id="dashboardHeader">
+    <div class="topbar-inner">
+        <div class="brand">
+            <div class="brand-mark">₹</div>
+            <div>
+                <h1>Smart Expense Tracker</h1>
+                <p>Track, speak &amp; split smartly</p>
+            </div>
+        </div>
+
+        <div class="topbar-actions">
+            <span id="accountEmail" class="section-tag"></span>
+            <button type="button" id="logoutBtn" class="secondary-btn">Sign out</button>
+            <button type="button" id="openCalcBtn" class="secondary-btn calc-trigger-btn" title="Open Calculator">
+                🧮 Calculator
+            </button>
+            <button type="button" id="topMicBtn" class="voice-shortcut-btn" title="Start voice entry">
+                🎤 Speak
+            </button>
+            <button type="button" id="themeToggleBtn" class="secondary-btn icon-btn" title="Switch Light / Dark Mode" aria-label="Toggle theme">
+                🌙
+            </button>
+        </div>
+    </div>
+</header>
+
+<main class="container hidden" id="dashboardRoot">
+
+    <!-- KPI Strip -->
+    <section class="kpi-grid">
+        <article class="kpi-card hero">
+            <div class="kpi-head">
+                <span class="kpi-label">Available Balance</span>
+                <span class="kpi-icon">💎</span>
+            </div>
+            <div class="kpi-value balance" id="balance">₹0</div>
+            <div class="kpi-sub">
+                <span class="hero-pill" id="savingsRatePill">Savings: 0%</span>
+                <span id="txCountHero">0 entries</span>
+            </div>
+        </article>
+
+        <article class="kpi-card income-card">
+            <div class="kpi-head">
+                <span class="kpi-label">Total Income</span>
+                <span class="kpi-icon income-bg">↗</span>
+            </div>
+            <div class="kpi-value income" id="income">₹0</div>
+            <div class="kpi-sub" id="incomeSub">0 entries</div>
+        </article>
+
+        <article class="kpi-card expense-card">
+            <div class="kpi-head">
+                <span class="kpi-label">Total Expenses</span>
+                <span class="kpi-icon expense-bg">↘</span>
+            </div>
+            <div class="kpi-value expense" id="expense">₹0</div>
+            <div class="kpi-sub" id="expenseSub">This month: ₹0</div>
+        </article>
+
+        <article class="kpi-card budget-card">
+            <div class="kpi-head">
+                <span class="kpi-label">Monthly Budget Left</span>
+                <span class="kpi-icon budget-bg">🎯</span>
+            </div>
+            <div class="kpi-value" id="budgetLeft">Not set</div>
+            <div class="kpi-sub" id="budgetLeftSub">Set target below</div>
+        </article>
+    </section>
+
+    <!-- One-Tap Quick Add -->
+    <section class="section quick-strip">
+        <div class="quick-strip-inner">
+            <span class="quick-label">⚡ Quick Add</span>
+            <div class="quick-chips" id="quickChips">
+                <button type="button" class="quick-chip" data-type="expense" data-category="Food" data-amount="20" data-note="Tea / Coffee">☕ Tea ₹20</button>
+                <button type="button" class="quick-chip" data-type="expense" data-category="Food" data-amount="150" data-note="Lunch">🍱 Lunch ₹150</button>
+                <button type="button" class="quick-chip" data-type="expense" data-category="Travel" data-amount="60" data-note="Auto ride">🛺 Auto ₹60</button>
+                <button type="button" class="quick-chip" data-type="expense" data-category="Travel" data-amount="500" data-note="Petrol refill">⛽ Petrol ₹500</button>
+                <button type="button" class="quick-chip" data-type="expense" data-category="Food" data-amount="400" data-note="Groceries">🛒 Groceries ₹400</button>
+                <button type="button" class="quick-chip" data-type="expense" data-category="Bills" data-amount="299" data-note="Mobile recharge">📱 Recharge ₹299</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- Main 2-Column Workspace -->
+    <div class="dashboard-grid">
+
+        <!-- Left Column: Voice AI + Transaction Form -->
+        <div class="stack">
+            <section class="section assistant-card" id="assistantSection">
+                <div class="section-header">
+                    <h2>🎤 AI Voice Assistant</h2>
+                    <span class="section-tag">EN • తెలుగు</span>
+                </div>
+
+                <div class="assistant-controls">
+                    <select id="voiceLang" aria-label="Voice language">
+                        <option value="en-IN">English (India)</option>
+                        <option value="te-IN">తెలుగు (Telugu)</option>
+                    </select>
+
+                    <button type="button" id="micBtn" class="mic-btn">
+                        🎤 Speak
+                    </button>
+
+                    <button type="button" id="speakToggleBtn" class="secondary-btn" title="Toggle spoken AI replies">
+                        🔊 Voice: On
+                    </button>
+                </div>
+
+                <p id="assistantStatus" class="assistant-status">
+                    Tap Speak to log directly — e.g. "Spent 250 on lunch".
+                </p>
+
+                <div id="chatMessages" class="chat-box">
+                    <div class="chat-msg ai">Hi! Tap 🎤 Speak or type below. Say "200 lunch and 80 auto" to add transactions directly, or ask about your spending!</div>
+                </div>
+
+                <form id="assistantForm" class="assistant-input-row">
+                    <input type="text" id="assistantInput"
+                        placeholder="Speak or type (English / Telugu)..."
+                        autocomplete="off">
+                    <button type="submit" id="assistantSendBtn">Send</button>
+                </form>
+
+                <div class="prompt-chips">
+                    <button type="button" class="prompt-chip" data-prompt="Spent 250 on lunch">Spent 250 on lunch</button>
+                    <button type="button" class="prompt-chip" data-prompt="200 food and 80 auto">200 food &amp; 80 auto</button>
+                    <button type="button" class="prompt-chip" data-prompt="Received 15000 salary">Salary 15000</button>
+                    <button type="button" class="prompt-chip" data-prompt="How much did I spend this month?">Monthly spend?</button>
+                </div>
+            </section>
+
+            <section class="section">
+                <div class="section-header">
+                    <h2>➕ Add Transaction</h2>
+                    <span class="section-tag">Simple Tracking</span>
+                </div>
+
+                <form id="transactionForm">
+                    <div class="form-grid">
+                        <div class="field">
+                            <label for="type">Type</label>
+                            <select id="type" required>
+                                <option value="expense">Expense</option>
+                                <option value="income">Income</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label for="category">Category</label>
+                            <select id="category" required>
+                                <option value="Food">Food</option>
+                                <option value="Travel">Travel</option>
+                                <option value="Shopping">Shopping</option>
+                                <option value="Education">Education</option>
+                                <option value="Medical">Medical</option>
+                                <option value="Bills">Bills</option>
+                                <option value="Salary">Salary</option>
+                                <option value="Business">Business</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+
+                        <div class="field full hidden" id="customCategoryWrap">
+                            <label for="customCategory">Custom Category</label>
+                            <input type="text" id="customCategory"
+                                placeholder="Type custom category (e.g. Rent, Gym, Gifts)">
+                        </div>
+
+                        <div class="field">
+                            <label for="amountInput">Amount (₹)</label>
+                            <div class="amount-with-calc">
+                                <input type="number" id="amountInput"
+                                    placeholder="0.00" min="0.01"
+                                    step="0.01" required>
+                                <button type="button" id="fieldCalcBtn" class="secondary-btn mini-calc-btn" title="Open calculator to compute amount" aria-label="Open calculator">🧮</button>
+                            </div>
+                        </div>
+
+                        <div class="field">
+                            <label for="date">Date</label>
+                            <input type="date" id="date" required>
+                        </div>
+
+                        <div class="field">
+                            <label for="paymentMode">Payment Mode</label>
+                            <select id="paymentMode">
+                                <option value="Cash" selected>Cash</option>
+                                <option value="Card">Card</option>
+                                <option value="Bank">Bank Transfer</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label for="note">Note</label>
+                            <input type="text" id="note" placeholder="Optional note...">
+                        </div>
+
+                        <div class="form-actions full">
+                            <button type="submit" id="submitBtn">
+                                + Add Transaction
+                            </button>
+                            <button type="button" id="cancelEditBtn" class="secondary-btn hidden">
+                                Cancel
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            </section>
+        </div>
+
+        <!-- Right Column: Spending Overview + Budget & Goal -->
+        <div class="stack">
+            <section class="section">
+                <div class="section-header">
+                    <h2>📊 Spending Overview</h2>
+                    <span class="section-tag" id="topCategoryTag">Top: —</span>
+                </div>
+
+                <div class="donut-layout">
+                    <div class="donut-wrap">
+                        <svg viewBox="0 0 120 120" id="donutChart" aria-label="Category spending donut chart"></svg>
+                        <div class="donut-center">
+                            <span>Total Spent</span>
+                            <strong id="donutTotal">₹0</strong>
+                        </div>
+                    </div>
+                    <div class="legend-list" id="donutLegend"></div>
+                </div>
+
+                <div class="trend-box">
+                    <h3 class="trend-title">Last 7 Days Spending</h3>
+                    <div class="bar-chart" id="weeklyChart"></div>
+                </div>
+            </section>
+
+            <section class="section">
+                <div class="section-header">
+                    <h2>🎯 Budget &amp; Savings Goal</h2>
+                    <span class="section-tag">Monthly Plan</span>
+                </div>
+
+                <div class="field">
+                    <label for="budgetInput">Monthly Budget (₹)</label>
+                    <div class="inline-input-row">
+                        <input type="number" id="budgetInput"
+                            placeholder="e.g. 15000" min="0" step="100">
+                        <button type="button" id="saveBudget">Save</button>
+                    </div>
+                </div>
+
+                <p class="meta-text" id="budgetText">No budget set</p>
+                <div class="progress">
+                    <div id="budgetProgress"></div>
+                </div>
+                <p class="status-line" id="budgetAlert"></p>
+
+                <hr class="divider">
+
+                <div class="form-grid" style="margin-bottom: 10px;">
+                    <div class="field">
+                        <label for="goalNameInput">Savings Goal</label>
+                        <input type="text" id="goalNameInput" placeholder="e.g. New Phone">
+                    </div>
+                    <div class="field">
+                        <label for="goalTargetInput">Target (₹)</label>
+                        <input type="number" id="goalTargetInput" placeholder="e.g. 30000" min="0" step="100">
+                    </div>
+                </div>
+                <button type="button" id="saveGoalBtn" class="secondary-btn" style="width: 100%;">Save Goal</button>
+
+                <p class="meta-text" id="goalText" style="margin-top: 10px;">No savings goal set yet.</p>
+                <div class="progress">
+                    <div id="goalProgress"></div>
+                </div>
+                <p class="status-line" id="goalStatus"></p>
+            </section>
+        </div>
+
+    </div>
+
+    <!-- Transaction History -->
+    <section class="section">
+        <div class="section-header">
+            <h2>📋 Transactions</h2>
+            <span class="section-tag" id="filteredCountTag">0 shown</span>
+        </div>
+
+        <div class="toolbar">
+            <input type="text" id="search" placeholder="🔍 Search category, mode or note...">
+
+            <select id="filter" aria-label="Filter by type">
+                <option value="all">All Types</option>
+                <option value="income">Income</option>
+                <option value="expense">Expenses</option>
+            </select>
+
+            <select id="categoryFilter" aria-label="Filter by category">
+                <option value="all">All Categories</option>
+            </select>
+
+            <input type="month" id="monthFilter" aria-label="Filter by month">
+
+            <select id="sortOrder" aria-label="Sort transactions">
+                <option value="newest">Newest First</option>
+                <option value="oldest">Oldest First</option>
+                <option value="highest">Highest Amount</option>
+                <option value="lowest">Lowest Amount</option>
+            </select>
+        </div>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Type</th>
+                        <th>Category</th>
+                        <th>Mode</th>
+                        <th>Amount</th>
+                        <th>Note</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody id="history"></tbody>
+            </table>
+            <div id="emptyMessage" class="empty-state">No transactions yet. Tap ⚡ Quick Add or 🎤 Speak to get started!</div>
+        </div>
+
+        <div class="table-actions">
+            <button type="button" id="exportBtn" class="secondary-btn">⬇ Export CSV</button>
+            <button type="button" id="clearAllBtn" class="danger-soft-btn">🗑 Clear All</button>
+        </div>
+    </section>
+
+</main>
+
+<!-- Smart Calculator Modal -->
+<div id="calcModal" class="calc-modal hidden" role="dialog" aria-modal="true" aria-labelledby="calcTitle">
+    <div class="calc-backdrop" id="calcBackdrop"></div>
+    <div class="calc-panel">
+        <div class="calc-header">
+            <h2 id="calcTitle">🧮 Smart Calculator</h2>
+            <button type="button" id="closeCalcBtn" class="secondary-btn icon-btn" aria-label="Close calculator">✕</button>
+        </div>
+
+        <div class="calc-screen">
+            <div class="calc-expr" id="calcExpr">0</div>
+            <div class="calc-result" id="calcResult">= 0</div>
+        </div>
+
+        <div class="calc-split-row">
+            <span>Split Bill:</span>
+            <button type="button" class="split-btn" data-split="2">÷2</button>
+            <button type="button" class="split-btn" data-split="3">÷3</button>
+            <button type="button" class="split-btn" data-split="4">÷4</button>
+            <button type="button" class="split-btn" data-split="5">÷5</button>
+        </div>
+
+        <div class="calc-grid" id="calcGrid">
+            <button type="button" class="calc-key fn" data-key="C">AC</button>
+            <button type="button" class="calc-key fn" data-key="BACK">⌫</button>
+            <button type="button" class="calc-key fn" data-key="%">%</button>
+            <button type="button" class="calc-key op" data-key="/">÷</button>
+
+            <button type="button" class="calc-key" data-key="7">7</button>
+            <button type="button" class="calc-key" data-key="8">8</button>
+            <button type="button" class="calc-key" data-key="9">9</button>
+            <button type="button" class="calc-key op" data-key="*">×</button>
+
+            <button type="button" class="calc-key" data-key="4">4</button>
+            <button type="button" class="calc-key" data-key="5">5</button>
+            <button type="button" class="calc-key" data-key="6">6</button>
+            <button type="button" class="calc-key op" data-key="-">−</button>
+
+            <button type="button" class="calc-key" data-key="1">1</button>
+            <button type="button" class="calc-key" data-key="2">2</button>
+            <button type="button" class="calc-key" data-key="3">3</button>
+            <button type="button" class="calc-key op" data-key="+">+</button>
+
+            <button type="button" class="calc-key wide" data-key="0">0</button>
+            <button type="button" class="calc-key" data-key=".">.</button>
+            <button type="button" class="calc-key eq" data-key="=">=</button>
+        </div>
+
+        <button type="button" id="useCalcAmountBtn" class="use-amount-btn">
+            ↳ Use Result in Transaction Amount
+        </button>
+
+        <div class="calc-history" id="calcHistory"></div>
+    </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="{{ url_for('static', filename='script.js') }}"></script>
+
+</body>
+</html>
