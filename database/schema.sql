@@ -29,7 +29,7 @@ create table if not exists monthly_budgets (
   year smallint not null check (year between 2000 and 2200),
   budget_amount numeric(12,2) not null check (budget_amount >= 0),
   created_at timestamptz not null default now(),
-  unique(user_id, month, year)
+  constraint uq_budget_user_month_year unique(user_id, month, year)
 );
 create index if not exists monthly_budgets_user_idx on monthly_budgets(user_id, year desc, month desc);
 

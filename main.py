@@ -12,7 +12,7 @@ from flask import Flask, jsonify, render_template, request, url_for
 from flask_login import LoginManager, UserMixin, current_user, login_required, login_user, logout_user
 from flask_sqlalchemy import SQLAlchemy
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
-from sqlalchemy import text
+from sqlalchemy import Index, text
 from werkzeug.middleware.proxy_fix import ProxyFix
 from google import genai
 from google.genai import types
@@ -43,7 +43,7 @@ login_manager = LoginManager(app)
 class User(UserMixin, db.Model):
     __tablename__ = "users"
     id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    email = db.Column(db.String(320), unique=True, nullable=False, index=True)
+    email = db.Column(db.String(320), unique=True, nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
@@ -51,36 +51,44 @@ class User(UserMixin, db.Model):
 class Transaction(db.Model):
     __tablename__ = "transactions"
     id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    user_id = db.Column(db.String(36), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = db.Column(db.String(36), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     type = db.Column(db.String(10), nullable=False)
     category = db.Column(db.String(60), nullable=False)
     amount = db.Column(db.Numeric(12, 2), nullable=False)
-    transaction_date = db.Column(db.Date, nullable=False, index=True)
+    transaction_date = db.Column(db.Date, nullable=False)
     payment_mode = db.Column(db.String(12), nullable=False, default="Cash")
     description = db.Column(db.String(500), nullable=False, default="")
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    __table_args__ = (
+        Index("transactions_user_date_idx", user_id, transaction_date.desc()),
+        Index("transactions_user_category_idx", user_id, category),
+    )
 
 
 class MonthlyBudget(db.Model):
     __tablename__ = "monthly_budgets"
     id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    user_id = db.Column(db.String(36), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = db.Column(db.String(36), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     month = db.Column(db.SmallInteger, nullable=False)
     year = db.Column(db.SmallInteger, nullable=False)
     budget_amount = db.Column(db.Numeric(12, 2), nullable=False)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
-    __table_args__ = (db.UniqueConstraint("user_id", "month", "year", name="uq_budget_user_month_year"),)
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "month", "year", name="uq_budget_user_month_year"),
+        Index("monthly_budgets_user_idx", user_id, year.desc(), month.desc()),
+    )
 
 
 class SavingsGoal(db.Model):
     __tablename__ = "savings_goals"
     id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    user_id = db.Column(db.String(36), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = db.Column(db.String(36), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     goal_name = db.Column(db.String(100), nullable=False)
     target_amount = db.Column(db.Numeric(12, 2), nullable=False)
     current_amount = db.Column(db.Numeric(12, 2), nullable=False, default=0)
     target_date = db.Column(db.Date, nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    __table_args__ = (Index("savings_goals_user_idx", user_id, created_at.desc()),)
 
 
 @login_manager.user_loader
