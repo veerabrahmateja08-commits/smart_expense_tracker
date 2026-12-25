@@ -4,38 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Smart Expense Tracker AI</title>
+    <meta name="csrf-token" content="{{ csrf_token }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 
 <body>
 
-<section id="authPanel" class="auth-panel">
-    <div class="auth-card">
-        <div class="brand-mark">₹</div>
-        <h1>Smart Expense Tracker</h1>
-        <p id="authMessage">Sign in to see your private dashboard, or create an account.</p>
-        <form id="authForm">
-            <label for="authEmail">Email</label>
-            <input id="authEmail" type="email" autocomplete="email" required maxlength="320">
-            <label for="authPassword">Password</label>
-            <input id="authPassword" type="password" autocomplete="current-password" required minlength="8" maxlength="128">
-            <div class="auth-actions">
-                <button type="submit" id="loginBtn">Sign in</button>
-                <button type="button" id="registerBtn" class="secondary-btn">Create account</button>
-            </div>
-        </form>
-        <button type="button" id="forgotPasswordBtn" class="secondary-btn">Forgot password?</button>
-        <form id="resetForm" class="hidden">
-            <label for="resetPassword">New password</label>
-            <input id="resetPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
-            <button type="submit">Set new password</button>
-        </form>
-    </div>
-</section>
-
-
-
-<header class="topbar hidden" id="dashboardHeader">
+<header class="topbar" id="dashboardHeader">
     <div class="topbar-inner">
         <div class="brand">
             <div class="brand-mark">₹</div>
@@ -46,7 +21,6 @@
         </div>
 
         <div class="topbar-actions">
-            <button type="button" id="logoutBtn" class="secondary-btn">Sign out</button>
             <button type="button" id="openCalcBtn" class="secondary-btn calc-trigger-btn" title="Open Calculator">
                 🧮 Calculator
             </button>
@@ -60,7 +34,7 @@
     </div>
 </header>
 
-<main class="container hidden" id="dashboardRoot">
+<main class="container" id="dashboardRoot">
 
     <!-- KPI Strip -->
     <section class="kpi-grid">

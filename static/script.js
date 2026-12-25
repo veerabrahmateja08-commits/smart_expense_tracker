@@ -20,7 +20,7 @@ let toastTimer = null;
 let highlightedIds = new Set();
 let isSendingAssistant = false;
 let insuranceTipShown = false;
-let csrfToken = "";
+let csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
 
 const CHART_COLORS = [
     "#4338ca", "#10b981", "#f59e0b", "#e11d48",
@@ -97,6 +97,7 @@ async function api(path, options = {}) {
 async function loadAccountData() {
     try {
         const data = await api("/api/data");
+        if (data.csrf_token) csrfToken = data.csrf_token;
         transactions = data.transactions.map(t => ({
             ...t,
             id: t.id,
@@ -128,12 +129,6 @@ function compactMoney(amount) {
     if (amount >= 100000) return "\u20B9" + (amount / 100000).toFixed(1) + "L";
     if (amount >= 1000) return "\u20B9" + (amount / 1000).toFixed(1) + "k";
     return "\u20B9" + Math.round(amount);
-}
-
-function formatBalance(amount) {
-    const value = Number(amount);
-    if (!Number.isFinite(value)) return "0";
-    return value.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 }
 
 // Theme
@@ -1234,8 +1229,8 @@ if (!SpeechRecognition) {
     recognition.onstart = () => {
         isListening = true;
         $("micBtn").classList.add("listening");
-        $("micBtn").textContent = "Stop";
-        $("topMicBtn").textContent = "Stop listening";
+        $("micBtn").textContent = "⏹ Stop";
+        $("topMicBtn").textContent = "⏹ Stop";
         setAssistantStatus("Listening. Tap Stop when you finish speaking.");
     };
 
@@ -1292,8 +1287,8 @@ if (!SpeechRecognition) {
         }
 
         $("micBtn").classList.remove("listening");
-        $("micBtn").textContent = "Speak";
-        $("topMicBtn").textContent = "Speak";
+        $("micBtn").textContent = "🎤 Speak";
+        $("topMicBtn").textContent = "🎤 Speak";
         finishVoiceInput(lastVoiceError);
         lastVoiceError = "";
     };
@@ -1309,64 +1304,13 @@ function finishVoiceInput(errorMessage = "") {
 
 async function startApplication() {
     applyTheme(localStorage.getItem("theme") || "light");
-    const token = new URLSearchParams(location.hash.slice(1)).get("reset");
-    if (token) {
-        $("resetForm").classList.remove("hidden");
-        $("authMessage").textContent = "Choose a new password for your account.";
-    }
-    try {
-        const auth = await api("/api/auth/me");
-        csrfToken = auth.csrf_token || "";
-        if (auth.authenticated && !token) {
-            $("authPanel").classList.add("hidden");
-            $("dashboardHeader").classList.remove("hidden");
-            $("dashboardRoot").classList.remove("hidden");
-            $("date").value = todayLocal();
-            toggleCustomCategory(false);
-            renderCalcHistory();
-            updateDashboard();
-            displayTransactions();
-            await loadAccountData();
-        } else {
-            $("authPanel").classList.remove("hidden");
-        }
-    } catch (err) {
-        $("authMessage").textContent = `Could not connect to the server: ${err.message}`;
-    }
+    $("date").value = todayLocal();
+    toggleCustomCategory(false);
+    renderCalcHistory();
+    updateDashboard();
+    displayTransactions();
+    await loadAccountData();
 }
 
-async function submitAuth(path) {
-    try {
-        await api(path, { method: "POST", body: JSON.stringify({ email: $("authEmail").value, password: $("authPassword").value }) });
-        location.hash = "";
-        location.reload();
-    } catch (err) { $("authMessage").textContent = err.message; }
-}
-
-$("authForm").addEventListener("submit", event => { event.preventDefault(); submitAuth("/api/auth/login"); });
-$("registerBtn").addEventListener("click", () => submitAuth("/api/auth/register"));
-$("logoutBtn").addEventListener("click", async () => {
-    try { await api("/api/auth/logout", { method: "POST", body: "{}" }); location.reload(); }
-    catch (err) { showToast(err.message); }
-});
-$("forgotPasswordBtn").addEventListener("click", async () => {
-    const email = $("authEmail").value.trim();
-    if (!email) { $("authMessage").textContent = "Enter your email first."; return; }
-    try {
-        const result = await api("/api/auth/reset", { method: "POST", body: JSON.stringify({ email }) });
-        $("authMessage").textContent = result.message || "Check your email for a reset link.";
-    } catch (err) { $("authMessage").textContent = err.message; }
-});
-$("resetForm").addEventListener("submit", async event => {
-    event.preventDefault();
-    const token = new URLSearchParams(location.hash.slice(1)).get("reset");
-    try {
-        await api("/api/auth/password", { method: "PUT", body: JSON.stringify({ token, password: $("resetPassword").value }) });
-        location.hash = "";
-        location.reload();
-    } catch (err) { $("authMessage").textContent = err.message; }
-});
-
-$("date").value = todayLocal();
 startApplication();
 

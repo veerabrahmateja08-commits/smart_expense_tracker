@@ -1232,12 +1232,3 @@ tbody tr:last-child td { border-bottom: none; }
     .calc-trigger-btn { padding: 8px 11px; font-size: 12px; }
     .toast { left: 14px; right: 14px; bottom: 14px; max-width: none; }
 }
-/* Account access */
-.auth-panel { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg, #f4f6fb); }
-.auth-card { width: min(100%, 430px); padding: 32px; border-radius: 22px; background: var(--card, #fff); box-shadow: 0 18px 60px #17255418; }
-.auth-card h1 { margin: 14px 0 8px; font-size: 25px; }
-.auth-card p { color: var(--muted, #64748b); margin-bottom: 22px; }
-.auth-card label { display: block; margin: 14px 0 6px; font-weight: 600; }
-.auth-card input { width: 100%; }
-.auth-actions { display:flex; gap:10px; margin-top:14px; flex-wrap:wrap; }
-.hidden { display: none !important; }

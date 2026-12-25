@@ -2,18 +2,16 @@ from datetime import date, timedelta
 import json
 import os
 import re
-import smtplib
 import uuid
 import secrets
 from datetime import datetime, timezone
-from email.message import EmailMessage
 
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request, url_for, session
-from flask_login import LoginManager, UserMixin, current_user, login_required, login_user, logout_user
+from flask import Flask, jsonify, render_template, request, session
+from flask_login import LoginManager, UserMixin, current_user, login_required, login_user
 from flask_sqlalchemy import SQLAlchemy
-from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from sqlalchemy import Index, text
+from sqlalchemy.exc import IntegrityError
 from werkzeug.middleware.proxy_fix import ProxyFix
 from google import genai
 from google.genai import types
@@ -47,6 +45,35 @@ class User(UserMixin, db.Model):
     email = db.Column(db.String(320), unique=True, nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+PUBLIC_SHARED_USER_ID = str(uuid.uuid5(uuid.NAMESPACE_DNS, "smart-expense-tracker-public-shared-dashboard"))
+PUBLIC_SHARED_USER_EMAIL = f"public-shared-{PUBLIC_SHARED_USER_ID}@example.invalid"
+
+
+def get_public_shared_user():
+    user = db.session.get(User, PUBLIC_SHARED_USER_ID)
+    if user is not None:
+        if user.email != PUBLIC_SHARED_USER_EMAIL:
+            raise RuntimeError("The public shared user ID is already assigned to another account.")
+        return user
+
+    from werkzeug.security import generate_password_hash
+
+    user = User(
+        id=PUBLIC_SHARED_USER_ID,
+        email=PUBLIC_SHARED_USER_EMAIL,
+        password_hash=generate_password_hash(uuid.uuid4().hex),
+    )
+    db.session.add(user)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        user = db.session.get(User, PUBLIC_SHARED_USER_ID)
+        if user is None or user.email != PUBLIC_SHARED_USER_EMAIL:
+            raise
+    return user
 
 
 class Transaction(db.Model):
@@ -451,6 +478,11 @@ def extract_actions_from_payload(parsed, today):
 
 @app.before_request
 def establish_user_scope():
+    if request.path.startswith("/static/"):
+        return None
+    if request.path.startswith("/api/auth/"):
+        return jsonify({"error": "Account sign-in is disabled on this dashboard."}), 410
+    login_user(get_public_shared_user(), remember=False, force=True)
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         expected = session.get("csrf_token", "")
         supplied = request.headers.get("X-CSRF-Token", "")
@@ -458,99 +490,10 @@ def establish_user_scope():
             return jsonify({"error": "Your session token expired. Refresh the page and try again."}), 403
     set_database_user_scope()
 
+
 @app.route("/")
 def home():
-    return render_template("index.html")
-
-@app.route("/api/auth/me")
-def auth_me():
-    if not current_user.is_authenticated: return jsonify({"authenticated": False, "csrf_token": csrf_token()})
-    return jsonify({"authenticated": True, "csrf_token": csrf_token(), "user": {"email": current_user.email}})
-
-@app.route("/api/auth/register", methods=["POST"])
-def register():
-    data = request.get_json(silent=True) or {}
-    email = str(data.get("email", "")).strip().lower()
-    password = str(data.get("password", ""))
-    if len(email) > 320 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email): return jsonify({"error": "Enter a valid email address."}), 400
-    if not 8 <= len(password) <= 128: return jsonify({"error": "Use a password with 8 to 128 characters."}), 400
-    if User.query.filter_by(email=email).first(): return jsonify({"error": "An account with that email already exists."}), 409
-    from werkzeug.security import generate_password_hash
-    user = User(email=email, password_hash=generate_password_hash(password))
-    db.session.add(user)
-    try:
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
-        return jsonify({"error": "Could not create account. Please try again."}), 500
-    login_user(user, remember=True, duration=timedelta(days=30))
-    session["csrf_token"] = secrets.token_urlsafe(32)
-    set_database_user_scope()
-    return jsonify({"ok": True, "user": {"email": user.email}}), 201
-
-@app.route("/api/auth/login", methods=["POST"])
-def login():
-    data = request.get_json(silent=True) or {}
-    email = str(data.get("email", "")).strip().lower()
-    password = str(data.get("password", ""))
-    from werkzeug.security import check_password_hash
-    user = User.query.filter_by(email=email).first()
-    if not user or not check_password_hash(user.password_hash, password): return jsonify({"error": "Email or password was not correct."}), 401
-    login_user(user, remember=True, duration=timedelta(days=30))
-    session["csrf_token"] = secrets.token_urlsafe(32)
-    set_database_user_scope()
-    return jsonify({"ok": True, "user": {"email": user.email}})
-
-@app.route("/api/auth/logout", methods=["POST"])
-@login_required
-def logout():
-    logout_user()
-    session["csrf_token"] = secrets.token_urlsafe(32)
-    set_database_user_scope()
-    return jsonify({"ok": True})
-
-@app.route("/api/auth/reset", methods=["POST"])
-def request_password_reset():
-    data = request.get_json(silent=True) or {}
-    email = str(data.get("email", "")).strip().lower()
-    host = os.getenv("SMTP_HOST"); sender = os.getenv("SMTP_FROM")
-    if not host or not sender: return jsonify({"error": "Password reset email is not configured yet. Ask the site owner to set SMTP settings."}), 503
-    user = User.query.filter_by(email=email).first()
-    message = "If an account matches that email, a reset link will be sent."
-    if not user: return jsonify({"message": message})
-    serializer = URLSafeTimedSerializer(app.config["SECRET_KEY"])
-    token = serializer.dumps(user.id, salt="password-reset")
-    reset_url = url_for("home", _external=True) + "#reset=" + token
-    email_message = EmailMessage()
-    email_message["Subject"] = "Reset your Smart Expense Tracker password"
-    email_message["From"] = sender
-    email_message["To"] = user.email
-    email_message.set_content(f"Use this link to choose a new password. It expires in 30 minutes.\n\n{reset_url}\n\nIf you did not request this, ignore this email.")
-    try:
-        with smtplib.SMTP(host, int(os.getenv("SMTP_PORT", "587")), timeout=12) as smtp:
-            if os.getenv("SMTP_USE_TLS", "1").lower() in ("1", "true", "yes"): smtp.starttls()
-            username = os.getenv("SMTP_USERNAME"); smtp_password = os.getenv("SMTP_PASSWORD")
-            if username and smtp_password: smtp.login(username, smtp_password)
-            smtp.send_message(email_message)
-    except (OSError, ValueError, smtplib.SMTPException):
-        return jsonify({"error": "Could not send reset email. Check the server email settings."}), 502
-    return jsonify({"message": message})
-
-@app.route("/api/auth/password", methods=["PUT"])
-def reset_password():
-    data = request.get_json(silent=True) or {}; token = str(data.get("token", "")); password = str(data.get("password", ""))
-    if not 8 <= len(password) <= 128: return jsonify({"error": "Use a password with 8 to 128 characters."}), 400
-    serializer = URLSafeTimedSerializer(app.config["SECRET_KEY"])
-    try: user_id = serializer.loads(token, salt="password-reset", max_age=1800)
-    except (BadSignature, SignatureExpired): return jsonify({"error": "That reset link is invalid or expired. Request a new one."}), 400
-    user = db.session.get(User, user_id)
-    if not user: return jsonify({"error": "That reset link is invalid or expired. Request a new one."}), 400
-    from werkzeug.security import generate_password_hash
-    user.password_hash = generate_password_hash(password)
-    db.session.commit(); login_user(user, remember=True, duration=timedelta(days=30))
-    session["csrf_token"] = secrets.token_urlsafe(32)
-    set_database_user_scope()
-    return jsonify({"ok": True, "user": {"email": user.email}})
+    return render_template("index.html", csrf_token=csrf_token())
 
 @app.route("/api/data", methods=["GET", "DELETE"])
 @login_required
@@ -568,7 +511,7 @@ def account_data():
     goal = SavingsGoal.query.filter_by(user_id=user_id).order_by(SavingsGoal.created_at.desc()).first()
     tx_json = [transaction_json(tx) for tx in transactions]
     goal_json = {"goal_name": goal.goal_name, "target_amount": float(goal.target_amount), "current_amount": float(goal.current_amount)} if goal else {"goal_name": "", "target_amount": 0, "current_amount": 0}
-    return jsonify({"transactions": tx_json, "budget": float(budget.budget_amount) if budget else 0, "goal": goal_json, "user": {"email": current_user.email}})
+    return jsonify({"transactions": tx_json, "budget": float(budget.budget_amount) if budget else 0, "goal": goal_json, "csrf_token": csrf_token(), "user": {"email": current_user.email}})
 
 def transaction_payload(data):
     amount = parse_safe_float(data.get("amount")); tx_type = str(data.get("type", "")).lower()
@@ -797,4 +740,8 @@ with app.app_context():
     if db.engine.dialect.name == "sqlite": db.create_all()
 
 if __name__ == "__main__":
-    app.run(host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", 5000)), debug=os.getenv("FLASK_DEBUG", "0").lower() in ("1", "true", "yes"))
+    port = int(os.getenv("PORT", 5007))
+    host = os.getenv("HOST", "0.0.0.0" if os.getenv("PORT") else "127.0.0.1")
+    debug = os.getenv("FLASK_DEBUG", "0").lower() in ("1", "true", "yes")
+    print(f"Smart Expense Tracker AI running at http://127.0.0.1:{port}")
+    app.run(host=host, port=port, debug=debug)
