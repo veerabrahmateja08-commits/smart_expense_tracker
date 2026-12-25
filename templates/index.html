@@ -13,20 +13,27 @@
     <div class="auth-card">
         <div class="brand-mark">₹</div>
         <h1>Smart Expense Tracker</h1>
-        <p id="authMessage">Sign in to open your private dashboard.</p>
+        <p id="authMessage">Sign in to see your private dashboard, or create an account.</p>
         <form id="authForm">
             <label for="authEmail">Email</label>
-            <input id="authEmail" type="email" autocomplete="email" required>
+            <input id="authEmail" type="email" autocomplete="email" required maxlength="320">
             <label for="authPassword">Password</label>
-            <input id="authPassword" type="password" autocomplete="current-password" minlength="8" required>
-            <button id="authSubmit" type="submit">Sign in</button>
+            <input id="authPassword" type="password" autocomplete="current-password" required minlength="8" maxlength="128">
+            <div class="auth-actions">
+                <button type="submit" id="loginBtn">Sign in</button>
+                <button type="button" id="registerBtn" class="secondary-btn">Create account</button>
+            </div>
         </form>
-        <div class="auth-actions">
-            <button type="button" id="registerBtn" class="secondary-btn">Create account</button>
-            <button type="button" id="forgotBtn" class="secondary-btn">Forgot password?</button>
-        </div>
+        <button type="button" id="forgotPasswordBtn" class="secondary-btn">Forgot password?</button>
+        <form id="resetForm" class="hidden">
+            <label for="resetPassword">New password</label>
+            <input id="resetPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+            <button type="submit">Set new password</button>
+        </form>
     </div>
 </section>
+
+
 
 <header class="topbar hidden" id="dashboardHeader">
     <div class="topbar-inner">
@@ -39,7 +46,6 @@
         </div>
 
         <div class="topbar-actions">
-            <span id="accountEmail" class="section-tag"></span>
             <button type="button" id="logoutBtn" class="secondary-btn">Sign out</button>
             <button type="button" id="openCalcBtn" class="secondary-btn calc-trigger-btn" title="Open Calculator">
                 🧮 Calculator
@@ -94,7 +100,7 @@
                 <span class="kpi-icon budget-bg">🎯</span>
             </div>
             <div class="kpi-value" id="budgetLeft">Not set</div>
-            <div class="kpi-sub" id="budgetLeftSub">Set target below</div>
+            <div class="kpi-sub" id="budgetLeftSub">Set budget below</div>
         </article>
     </section>
 
@@ -121,13 +127,12 @@
             <section class="section assistant-card" id="assistantSection">
                 <div class="section-header">
                     <h2>🎤 AI Voice Assistant</h2>
-                    <span class="section-tag">EN • తెలుగు</span>
+                    <span class="section-tag">English</span>
                 </div>
 
                 <div class="assistant-controls">
                     <select id="voiceLang" aria-label="Voice language">
                         <option value="en-IN">English (India)</option>
-                        <option value="te-IN">తెలుగు (Telugu)</option>
                     </select>
 
                     <button type="button" id="micBtn" class="mic-btn">
@@ -149,7 +154,7 @@
 
                 <form id="assistantForm" class="assistant-input-row">
                     <input type="text" id="assistantInput"
-                        placeholder="Speak or type (English / Telugu)..."
+                        placeholder="Speak or type in English..."
                         autocomplete="off">
                     <button type="submit" id="assistantSendBtn">Send</button>
                 </form>
@@ -200,9 +205,9 @@
                         </div>
 
                         <div class="field">
-                            <label for="amountInput">Amount (₹)</label>
+                            <label for="amountInput">Amount (INR)</label>
                             <div class="amount-with-calc">
-                                <input type="number" id="amountInput"
+                                <input type="number" id="amountInput" inputmode="decimal" aria-label="Amount in rupees" autocomplete="off"
                                     placeholder="0.00" min="0.01"
                                     step="0.01" required>
                                 <button type="button" id="fieldCalcBtn" class="secondary-btn mini-calc-btn" title="Open calculator to compute amount" aria-label="Open calculator">🧮</button>
@@ -212,20 +217,6 @@
                         <div class="field">
                             <label for="date">Date</label>
                             <input type="date" id="date" required>
-                        </div>
-
-                        <div class="field">
-                            <label for="paymentMode">Payment Mode</label>
-                            <select id="paymentMode">
-                                <option value="Cash" selected>Cash</option>
-                                <option value="Card">Card</option>
-                                <option value="Bank">Bank Transfer</option>
-                            </select>
-                        </div>
-
-                        <div class="field">
-                            <label for="note">Note</label>
-                            <input type="text" id="note" placeholder="Optional note...">
                         </div>
 
                         <div class="form-actions full">
@@ -249,6 +240,10 @@
                     <span class="section-tag" id="topCategoryTag">Top: —</span>
                 </div>
 
+                <div class="history-button-row">
+                    <button type="button" id="previousMonthBtn" class="secondary-btn">Previous month details</button>
+                </div>
+
                 <div class="donut-layout">
                     <div class="donut-wrap">
                         <svg viewBox="0 0 120 120" id="donutChart" aria-label="Category spending donut chart"></svg>
@@ -264,11 +259,16 @@
                     <h3 class="trend-title">Last 7 Days Spending</h3>
                     <div class="bar-chart" id="weeklyChart"></div>
                 </div>
+                <section class="money-tips-card" aria-labelledby="moneyTipsTitle">
+                    <h3 id="moneyTipsTitle">Smart Money Tips</h3>
+                    <ul id="moneyTipsList"></ul>
+                </section>
+
             </section>
 
             <section class="section">
                 <div class="section-header">
-                    <h2>🎯 Budget &amp; Savings Goal</h2>
+                    <h2>🎯 Monthly Budget</h2>
                     <span class="section-tag">Monthly Plan</span>
                 </div>
 
@@ -286,26 +286,6 @@
                     <div id="budgetProgress"></div>
                 </div>
                 <p class="status-line" id="budgetAlert"></p>
-
-                <hr class="divider">
-
-                <div class="form-grid" style="margin-bottom: 10px;">
-                    <div class="field">
-                        <label for="goalNameInput">Savings Goal</label>
-                        <input type="text" id="goalNameInput" placeholder="e.g. New Phone">
-                    </div>
-                    <div class="field">
-                        <label for="goalTargetInput">Target (₹)</label>
-                        <input type="number" id="goalTargetInput" placeholder="e.g. 30000" min="0" step="100">
-                    </div>
-                </div>
-                <button type="button" id="saveGoalBtn" class="secondary-btn" style="width: 100%;">Save Goal</button>
-
-                <p class="meta-text" id="goalText" style="margin-top: 10px;">No savings goal set yet.</p>
-                <div class="progress">
-                    <div id="goalProgress"></div>
-                </div>
-                <p class="status-line" id="goalStatus"></p>
             </section>
         </div>
 
@@ -366,6 +346,29 @@
     </section>
 
 </main>
+
+<footer class="site-footer" aria-label="Developer credit">
+    <span>Developed by </span><strong><span class="credit-v">V</span><span class="credit-b">B</span><span class="credit-t">T</span></strong>
+</footer>
+
+<!-- Previous Month Details -->
+<div id="previousMonthModal" class="calc-modal hidden" role="dialog" aria-modal="true" aria-labelledby="previousMonthTitle">
+    <div class="calc-backdrop" id="previousMonthBackdrop"></div>
+    <div class="calc-panel previous-month-panel">
+        <div class="calc-header">
+            <h2 id="previousMonthTitle">Previous Month</h2>
+            <button type="button" id="closePreviousMonthBtn" class="secondary-btn">Close</button>
+        </div>
+        <p class="meta-text" id="previousMonthSummary"></p>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>Date</th><th>Category</th><th>Amount</th><th>Note</th></tr></thead>
+                <tbody id="previousMonthRows"></tbody>
+            </table>
+            <div id="previousMonthEmpty" class="empty-state">No expenses recorded last month.</div>
+        </div>
+    </div>
+</div>
 
 <!-- Smart Calculator Modal -->
 <div id="calcModal" class="calc-modal hidden" role="dialog" aria-modal="true" aria-labelledby="calcTitle">

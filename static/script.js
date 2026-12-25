@@ -1,4 +1,4 @@
-﻿function safeLoadJSON(key, fallback) {
+function safeLoadJSON(key, fallback) {
     try {
         const raw = localStorage.getItem(key);
         return raw ? JSON.parse(raw) : fallback;
@@ -9,8 +9,7 @@
 
 let transactions = [];
 let budget = 0;
-let savingsGoal = { name: "", target: 0 };
-let authSession = null;
+let pendingDraftNote = "";
 
 let calcHistory = safeLoadJSON("calcHistory", []);
 if (!Array.isArray(calcHistory)) calcHistory = [];
@@ -20,23 +19,13 @@ let idCounter = 0;
 let toastTimer = null;
 let highlightedIds = new Set();
 let isSendingAssistant = false;
+let insuranceTipShown = false;
+let csrfToken = "";
 
 const CHART_COLORS = [
     "#4338ca", "#10b981", "#f59e0b", "#e11d48",
     "#7c3aed", "#06b6d4", "#ec4899", "#64748b"
 ];
-
-const CATEGORY_ICONS = {
-    Food: "ðŸ½ï¸",
-    Travel: "ðŸš—",
-    Shopping: "ðŸ›ï¸",
-    Education: "ðŸ“š",
-    Medical: "ðŸ’Š",
-    Bills: "ðŸ§¾",
-    Salary: "ðŸ’¼",
-    Business: "ðŸ“ˆ",
-    Other: "ðŸ“Œ"
-};
 
 const $ = id => document.getElementById(id);
 
@@ -70,10 +59,6 @@ function isValidDateString(value) {
     return /^\d{4}-\d{2}-\d{2}$/.test(String(value || ""));
 }
 
-function categoryIcon(category) {
-    return CATEGORY_ICONS[category] || "ðŸ·ï¸";
-}
-
 function showToast(text) {
     const toast = $("toast");
     if (!toast) return;
@@ -92,36 +77,39 @@ function saveData() {
 
 async function api(path, options = {}) {
     const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-    const response = await fetch(path, { ...options, headers });
-    const data = response.status === 204 ? {} : await response.json();
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(String(options.method || "GET").toUpperCase())) {
+        headers["X-CSRF-Token"] = csrfToken;
+    }
+    const response = await fetch(path, { credentials: "same-origin", ...options, headers });
+    const responseText = response.status === 204 ? "" : await response.text();
+    let data = {};
+    if (responseText) {
+        try {
+            data = JSON.parse(responseText);
+        } catch {
+            throw new Error(`The server returned an unexpected response (HTTP ${response.status}). Please try again later or contact the site owner.`);
+        }
+    }
     if (!response.ok) throw new Error(data.error || "Request failed.");
     return data;
-}
-
-function showDashboard(user) {
-    $("authPanel").classList.add("hidden");
-    $("dashboardRoot").classList.remove("hidden");
-    $("dashboardHeader").classList.remove("hidden");
-    $("accountEmail").textContent = user?.email || "Signed in";
-}
-
-function showAuth(message = "Sign in to open your private dashboard.") {
-    $("authPanel").classList.remove("hidden");
-    $("dashboardRoot").classList.add("hidden");
-    $("dashboardHeader").classList.add("hidden");
-    $("authMessage").textContent = message;
 }
 
 async function loadAccountData() {
     try {
         const data = await api("/api/data");
-        transactions = data.transactions.map(t => ({ ...t, id: t.id, amount: Number(t.amount), date: t.transaction_date || t.date, note: t.description || t.note || "", mode: t.payment_mode || "Cash" }));
+        transactions = data.transactions.map(t => ({
+            ...t,
+            id: t.id,
+            amount: Number(t.amount),
+            date: t.transaction_date || t.date,
+            note: t.description || t.note || "",
+            mode: t.payment_mode || "Cash",
+            created_at: t.created_at || ""
+        }));
         budget = Number(data.budget || 0);
-        savingsGoal = { name: data.goal.goal_name || "", target: Number(data.goal.target_amount || 0), current: Number(data.goal.current_amount || 0) };
-        showDashboard(data.user);
         updateDashboard(); displayTransactions();
     } catch (err) {
-        showAuth(err.message);
+        showToast(err.message);
     }
 }
 
@@ -131,15 +119,21 @@ async function saveTransaction(tx, id = null) {
 }
 
 function money(amount) {
-    return "â‚¹" + Number(amount).toLocaleString("en-IN", {
+    return "\u20B9" + Number(amount).toLocaleString("en-IN", {
         maximumFractionDigits: 2
     });
 }
 
 function compactMoney(amount) {
-    if (amount >= 100000) return "â‚¹" + (amount / 100000).toFixed(1) + "L";
-    if (amount >= 1000) return "â‚¹" + (amount / 1000).toFixed(1) + "k";
-    return "â‚¹" + Math.round(amount);
+    if (amount >= 100000) return "\u20B9" + (amount / 100000).toFixed(1) + "L";
+    if (amount >= 1000) return "\u20B9" + (amount / 1000).toFixed(1) + "k";
+    return "\u20B9" + Math.round(amount);
+}
+
+function formatBalance(amount) {
+    const value = Number(amount);
+    if (!Number.isFinite(value)) return "0";
+    return value.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 }
 
 // Theme
@@ -147,7 +141,7 @@ function applyTheme(theme) {
     const normalized = theme === "dark" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", normalized);
     localStorage.setItem("theme", normalized);
-    $("themeToggleBtn").textContent = normalized === "dark" ? "â˜€ï¸" : "ðŸŒ™";
+    $("themeToggleBtn").textContent = normalized === "dark" ? "\u{2600}\uFE0F" : "\u{1F319}";
     $("themeToggleBtn").title =
         normalized === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
 }
@@ -180,8 +174,8 @@ function toggleCustomCategory(focus = false) {
 function resetFormState() {
     $("transactionForm").reset();
     $("date").value = todayLocal();
-    $("paymentMode").value = "Cash";
     editingId = null;
+    pendingDraftNote = "";
     $("submitBtn").textContent = "+ Add Transaction";
     $("cancelEditBtn").classList.add("hidden");
     toggleCustomCategory(false);
@@ -195,11 +189,15 @@ function updateDashboard() {
 
     const currentMonth = currentMonthLocal();
     let monthSpend = 0;
+    let monthIncome = 0;
 
     transactions.forEach(t => {
         if (t.type === "income") {
             income += t.amount;
             incomeCount += 1;
+            if (String(t.date || "").startsWith(currentMonth)) {
+                monthIncome += t.amount;
+            }
         } else {
             expense += t.amount;
             if (String(t.date || "").startsWith(currentMonth)) {
@@ -222,10 +220,90 @@ function updateDashboard() {
     $("expenseSub").textContent = `This month: ${money(monthSpend)}`;
 
     updateBudget(monthSpend);
-    updateSavingsGoal(balance);
+    updateMoneyTips(monthIncome, monthSpend);
     updateDonutChart();
     updateWeeklyChart();
 }
+
+function updateMoneyTips(monthIncome, monthSpend) {
+    const monthlySavings = monthIncome - monthSpend;
+    const tips = [];
+
+    if (monthIncome > 50000 && monthlySavings > 5000) {
+        tips.push("This month you recorded over ₹50,000 income and more than ₹5,000 after expenses. If you are considering insurance, discuss your needs with a parent or guardian and compare benefits, costs, and exclusions before deciding.");
+        if (!insuranceTipShown) {
+            insuranceTipShown = true;
+            showToast("Money tip: review insurance needs with a parent or guardian before deciding.");
+        }
+    }
+    if (monthIncome > 0 && monthlySavings > 0) {
+        tips.push(`Your recorded income is above expenses by ${money(monthlySavings)} this month. Consider setting a regular amount toward a savings goal.`);
+    } else if (monthIncome > 0 && monthlySavings < 0) {
+        tips.push("This month's recorded expenses are higher than income. Review optional spending and consider setting a weekly limit.");
+    } else if (monthIncome === 0 && monthSpend === 0) {
+        tips.push("Add this month's income and expenses to get useful saving and spending ideas.");
+    }
+
+    const monthCategories = {};
+    transactions.filter(t => t.type === "expense" && String(t.date || "").startsWith(currentMonthLocal()))
+        .forEach(t => { monthCategories[t.category] = (monthCategories[t.category] || 0) + t.amount; });
+    const topCategory = Object.entries(monthCategories).sort((a, b) => b[1] - a[1])[0];
+    if (topCategory) {
+        tips.push(`Your highest spending category this month is ${topCategory[0]}. Planning purchases in this category may help control costs.`);
+    }
+
+    const list = $("moneyTipsList");
+    list.replaceChildren();
+    tips.forEach(tip => {
+        const item = document.createElement("li");
+        item.textContent = tip;
+        list.appendChild(item);
+    });
+}
+
+function previousMonthKey() {
+    const month = new Date();
+    month.setDate(1);
+    month.setMonth(month.getMonth() - 1);
+    return `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function openPreviousMonthDetails() {
+    const monthKey = previousMonthKey();
+    const [year, month] = monthKey.split("-").map(Number);
+    const label = new Date(year, month - 1, 1).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+    const expenses = transactions
+        .filter(t => t.type === "expense" && String(t.date || "").startsWith(monthKey))
+        .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const total = expenses.reduce((sum, t) => sum + Number(t.amount || 0), 0);
+
+    $("previousMonthTitle").textContent = `${label} Expenses`;
+    $("previousMonthSummary").textContent = `${expenses.length} expense${expenses.length === 1 ? "" : "s"}; total ${money(total)}.`;
+    const rows = $("previousMonthRows");
+    rows.replaceChildren();
+    expenses.forEach(expense => {
+        const row = document.createElement("tr");
+        [expense.date, expense.category, money(expense.amount), expense.note || "No note"].forEach(value => {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            row.appendChild(cell);
+        });
+        rows.appendChild(row);
+    });
+    $("previousMonthEmpty").style.display = expenses.length ? "none" : "block";
+    $("previousMonthModal").classList.remove("hidden");
+}
+
+function closePreviousMonthDetails() {
+    $("previousMonthModal").classList.add("hidden");
+}
+
+$("previousMonthBtn").addEventListener("click", openPreviousMonthDetails);
+$("closePreviousMonthBtn").addEventListener("click", closePreviousMonthDetails);
+$("previousMonthBackdrop").addEventListener("click", closePreviousMonthDetails);
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape") closePreviousMonthDetails();
+});
 
 function updateBudget(monthSpent) {
     const currentMonth = currentMonthLocal();
@@ -245,7 +323,7 @@ function updateBudget(monthSpent) {
         progress.style.background = "var(--income)";
         $("budgetLeft").textContent = "Not set";
         $("budgetLeft").style.color = "var(--text)";
-        $("budgetLeftSub").textContent = "Set target below";
+        $("budgetLeftSub").textContent = "Set budget below";
         return;
     }
 
@@ -267,47 +345,16 @@ function updateBudget(monthSpent) {
 
     if (percentage >= 100) {
         progress.style.background = "var(--expense)";
-        $("budgetAlert").textContent = "âš ï¸ Budget exceeded!";
+        $("budgetAlert").textContent = "Budget exceeded.";
         $("budgetAlert").style.color = "var(--expense)";
     } else if (percentage >= 80) {
         progress.style.background = "var(--warning)";
-        $("budgetAlert").textContent = "âš ï¸ Used 80%+ of monthly budget.";
+        $("budgetAlert").textContent = "You have used at least 80% of your monthly budget.";
         $("budgetAlert").style.color = "var(--warning)";
     } else {
         progress.style.background = "var(--income)";
-        $("budgetAlert").textContent = "âœ… Within your budget.";
+        $("budgetAlert").textContent = "Within your budget.";
         $("budgetAlert").style.color = "var(--income)";
-    }
-}
-
-function updateSavingsGoal(currentBalance) {
-    $("goalNameInput").value = savingsGoal.name || "";
-    $("goalTargetInput").value = savingsGoal.target || "";
-
-    const target = Number(savingsGoal.target || 0);
-    const name = String(savingsGoal.name || "").trim();
-
-    if (!target || target <= 0) {
-        $("goalText").textContent = "No savings goal set yet.";
-        $("goalProgress").style.width = "0%";
-        $("goalStatus").textContent = "";
-        return;
-    }
-
-    const saved = Math.max(0, currentBalance);
-    const pct = Math.min((saved / target) * 100, 100);
-    const label = name || "Savings Goal";
-
-    $("goalText").textContent =
-        `${label}: ${money(saved)} of ${money(target)} (${Math.round(pct)}%)`;
-    $("goalProgress").style.width = pct + "%";
-
-    if (saved >= target) {
-        $("goalStatus").textContent = `ðŸŽ‰ Goal reached!`;
-        $("goalStatus").style.color = "var(--income)";
-    } else {
-        $("goalStatus").textContent = `${money(target - saved)} more to go.`;
-        $("goalStatus").style.color = "var(--primary)";
     }
 }
 
@@ -330,8 +377,8 @@ function updateDonutChart() {
     legend.innerHTML = "";
     $("donutTotal").textContent = compactMoney(totalSpent);
     $("topCategoryTag").textContent = sorted.length
-        ? `Top: ${categoryIcon(sorted[0][0])} ${sorted[0][0]}`
-        : "Top: â€”";
+        ? `Top: ${sorted[0][0]}`
+        : "Top: none";
 
     const svgNS = "http://www.w3.org/2000/svg";
     const radius = 44;
@@ -380,7 +427,7 @@ function updateDonutChart() {
             dot.style.background = color;
 
             const name = document.createElement("span");
-            name.textContent = `${categoryIcon(category)} ${category}`;
+            name.textContent = category;
 
             const val = document.createElement("strong");
             val.textContent = compactMoney(amount);
@@ -468,12 +515,14 @@ function displayTransactions() {
         .sort((a, b) => {
             if (sortOrder === "oldest") {
                 const diff = String(a.date || "").localeCompare(String(b.date || ""));
-                return diff !== 0 ? diff : a.id - b.id;
+                if (diff !== 0) return diff;
+                return String(a.created_at || a.id).localeCompare(String(b.created_at || b.id));
             }
             if (sortOrder === "highest") return b.amount - a.amount;
             if (sortOrder === "lowest") return a.amount - b.amount;
             const diff = String(b.date || "").localeCompare(String(a.date || ""));
-            return diff !== 0 ? diff : b.id - a.id;
+            if (diff !== 0) return diff;
+            return String(b.created_at || b.id).localeCompare(String(a.created_at || a.id));
         });
 
     $("filteredCountTag").textContent = `${filtered.length} shown`;
@@ -495,11 +544,11 @@ function displayTransactions() {
         const tdType = document.createElement("td");
         const typeBadge = document.createElement("span");
         typeBadge.className = `badge ${t.type}`;
-        typeBadge.textContent = t.type === "income" ? "â†— Income" : "â†˜ Expense";
+        typeBadge.textContent = t.type === "income" ? "Income" : "Expense";
         tdType.appendChild(typeBadge);
 
         const tdCat = document.createElement("td");
-        tdCat.textContent = `${categoryIcon(t.category)} ${t.category}`;
+        tdCat.textContent = t.category;
 
         const tdMode = document.createElement("td");
         const modeBadge = document.createElement("span");
@@ -512,7 +561,7 @@ function displayTransactions() {
         tdAmount.textContent = (t.type === "income" ? "+" : "-") + money(t.amount);
 
         const tdNote = document.createElement("td");
-        tdNote.textContent = t.note || "â€”";
+        tdNote.textContent = t.note || "No note";
 
         const tdAction = document.createElement("td");
         const edit = document.createElement("button");
@@ -544,7 +593,8 @@ function addTransactionRecord(tx, highlight = false) {
         amount: Math.round(amount * 100) / 100,
         date: isValidDateString(tx.date) ? tx.date : todayLocal(),
         mode: String(tx.mode || "Cash").trim() || "Cash",
-        note: String(tx.note || "").trim()
+        note: String(tx.note || "").trim(),
+        created_at: tx.created_at || new Date().toISOString()
     };
 
     transactions.push(record);
@@ -576,10 +626,9 @@ $("quickChips").addEventListener("click", async e => {
     const added = addTransactionRecord({ ...saved, date: saved.transaction_date, note: saved.description }, true);
 
     if (added) {
-        saveData();
         updateDashboard();
         displayTransactions();
-        showToast(`âš¡ Added ${added.note}: ${money(added.amount)}`);
+        showToast(`Added ${added.note}: ${money(added.amount)}`);
     }
     } catch (err) { showToast(err.message); }
 });
@@ -605,12 +654,14 @@ $("transactionForm").addEventListener("submit", async function(e) {
         }
     }
 
-    const mode = $("paymentMode").value || "Cash";
+    const existing = editingId !== null ? transactions.find(t => t.id === editingId) : null;
+    const mode = existing?.mode || "Cash";
+    const note = existing ? (existing.note || "") : pendingDraftNote;
 
     try {
         const saved = await saveTransaction({ type: $("type").value, category: finalCategory, amount,
-            date: $("date").value, mode, note: $("note").value.trim() }, editingId);
-        const record = { ...saved, date: saved.transaction_date, note: saved.description, mode: saved.payment_mode || mode };
+            date: $("date").value, mode, note }, editingId);
+        const record = { ...saved, date: saved.transaction_date, note: saved.description || note, mode: saved.payment_mode || mode };
         if (editingId !== null) transactions = transactions.map(t => t.id === editingId ? record : t);
         else addTransactionRecord(record, true);
         showToast(`${editingId !== null ? "Updated" : "Added"} ${finalCategory} (${money(amount)})`);
@@ -623,6 +674,7 @@ function editTransaction(id) {
     if (!t) return;
 
     editingId = id;
+    pendingDraftNote = "";
     $("type").value = t.type;
 
     if (getPresetCategories().includes(t.category)) {
@@ -636,8 +688,6 @@ function editTransaction(id) {
 
     $("amountInput").value = t.amount;
     $("date").value = t.date;
-    $("paymentMode").value = t.mode || "Cash";
-    $("note").value = t.note || "";
 
     $("submitBtn").textContent = "Update Transaction";
     $("cancelEditBtn").classList.remove("hidden");
@@ -652,8 +702,6 @@ async function deleteTransaction(id, skipConfirm = false) {
     if (editingId === id) resetFormState();
 
     saveData();
-    updateDashboard();
-    displayTransactions();
 }
 
 $("saveBudget").addEventListener("click", async () => {
@@ -664,24 +712,6 @@ $("saveBudget").addEventListener("click", async () => {
     }
     try { await api("/api/budget", { method: "PUT", body: JSON.stringify({ budget: value }) });
         budget = Math.round(value * 100) / 100; updateBudget(); showToast(`Budget saved: ${money(budget)}`);
-    } catch (err) { showToast(err.message); }
-});
-
-$("saveGoalBtn").addEventListener("click", async () => {
-    const name = $("goalNameInput").value.trim();
-    const target = Number($("goalTargetInput").value);
-    if (!Number.isFinite(target) || target < 0) {
-        alert("Enter a valid savings target.");
-        return;
-    }
-    try {
-        if (target === 0) {
-            await api("/api/goals", { method: "DELETE" });
-            savingsGoal = { name: "", target: 0 }; updateDashboard(); showToast("Goal cleared."); return;
-        }
-        await api("/api/goals", { method: "PUT", body: JSON.stringify({ goal_name: name, target_amount: target }) });
-        savingsGoal = { name, target: Math.round(target * 100) / 100 }; updateDashboard();
-        showToast(`Goal saved: ${name} (${money(target)})`);
     } catch (err) { showToast(err.message); }
 });
 
@@ -715,10 +745,10 @@ $("exportBtn").addEventListener("click", () => {
 });
 
 $("clearAllBtn").addEventListener("click", async () => {
-    if (!confirm("Clear all of your transactions, budget, and savings goal?")) return;
+    if (!confirm("Clear all of your transactions and budget?")) return;
     try {
         await api("/api/data", { method: "DELETE" });
-        transactions = []; budget = 0; savingsGoal = { name: "", target: 0 };
+        transactions = []; budget = 0;
         resetFormState(); updateDashboard(); displayTransactions(); showToast("Your account data was cleared.");
     } catch (err) { showToast(err.message); }
 });
@@ -736,9 +766,9 @@ let calcLastValue = 0;
 
 function safeEvalArithmetic(rawExpr) {
     const expr = String(rawExpr || "")
-        .replace(/Ã—/g, "*")
-        .replace(/Ã·/g, "/")
-        .replace(/âˆ’/g, "-")
+        .replace(/\u00D7/g, "*")
+        .replace(/\u00F7/g, "/")
+        .replace(/\u2212/g, "-")
         .replace(/\s+/g, "");
 
     if (!expr) return 0;
@@ -826,10 +856,10 @@ function safeEvalArithmetic(rawExpr) {
 
 function formatCalcExprDisplay(expr) {
     return (expr || "0")
-        .replace(/\*/g, " Ã— ")
-        .replace(/\//g, " Ã· ")
+        .replace(/\*/g, " \u00D7 ")
+        .replace(/\//g, " \u00F7 ")
         .replace(/(?<!^)\+/g, " + ")
-        .replace(/(?<!^)-/g, " âˆ’ ");
+        .replace(/(?<!^)-/g, " \u2212 ")
 }
 
 function renderCalc() {
@@ -938,10 +968,10 @@ document.querySelectorAll(".split-btn").forEach(btn => {
             return;
         }
         const splitVal = Math.round((current / divisor) * 100) / 100;
-        pushCalcHistory(`${current} Ã· ${divisor}`, splitVal);
+        pushCalcHistory(`${current} / ${divisor}`, splitVal);
         calcExpr = String(splitVal);
         renderCalc();
-        showToast(`Split Ã·${divisor} = ${money(splitVal)} each`);
+        showToast(`Split by ${divisor}: ${money(splitVal)} each`);
     });
 });
 
@@ -983,7 +1013,10 @@ document.addEventListener("keydown", e => {
 let voiceReplyEnabled = true;
 let recognition = null;
 let isListening = false;
-let submittedThisSession = false;
+let keepVoiceListening = false;
+let recognitionRestartTimer = null;
+let voiceTranscript = "";
+let lastVoiceError = "";
 
 const SpeechRecognition =
     window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1065,16 +1098,36 @@ function applyAssistantActions(data) {
             ? [data.action]
             : [];
 
-    const action = actions.find(item => item?.type === "add_transaction" && item.transaction);
-    if (!action) return [];
-    const tx = action.transaction;
+    const txActions = actions.filter(item => item?.type === "add_transaction" && item.transaction);
+    if (!txActions.length) return [];
+
+    const tx = txActions[0].transaction;
+    editingId = null;
+    $("submitBtn").textContent = "+ Add Transaction";
+    $("cancelEditBtn").classList.remove("hidden");
     $("type").value = tx.type === "income" ? "income" : "expense";
-    if (getPresetCategories().includes(tx.category)) { $("category").value = tx.category; toggleCustomCategory(false); }
-    else { $("category").value = "Other"; toggleCustomCategory(false); $("customCategory").value = tx.category || ""; }
-    $("amountInput").value = tx.amount || ""; $("date").value = tx.date || todayLocal(); $("note").value = tx.note || "";
+
+    const category = String(tx.category || "Other").trim() || "Other";
+    if (getPresetCategories().includes(category)) {
+        $("category").value = category;
+        toggleCustomCategory(false);
+    } else {
+        $("category").value = "Other";
+        toggleCustomCategory(false);
+        $("customCategory").value = category;
+    }
+
+    $("amountInput").value = tx.amount || "";
+    $("date").value = isValidDateString(tx.date) ? tx.date : todayLocal();
+    pendingDraftNote = String(tx.note || "").trim();
     $("transactionForm").scrollIntoView({ behavior: "smooth", block: "center" });
-    showToast("Draft ready. Review the fields and choose Add Transaction to save.");
-    return [{ label: "Draft filled for review; not saved yet." }];
+
+    const extraCount = txActions.length - 1;
+    const msg = extraCount > 0
+        ? `Draft ready (${category}, ${money(tx.amount)}). ${extraCount} more detected — save this one first.`
+        : `Draft filled (${category}, ${money(tx.amount)}) — review & click Add Transaction.`;
+    showToast(msg);
+    return [{ label: msg }];
 }
 
 async function sendAssistantMessage(rawText) {
@@ -1102,15 +1155,15 @@ async function sendAssistantMessage(rawText) {
         const reply = data.reply || "Done.";
         const metaNote =
             data.source === "local"
-                ? "Logged via quick offline parser."
+                ? (badges.length ? "Draft extracted using quick offline parser." : "Answered using local database.")
                 : "";
 
         appendChatMessage("ai", reply, badges, metaNote);
-        setAssistantStatus("Ready â€” tap Speak or type below.");
+        setAssistantStatus("Ready - tap Speak or type below.");
         speakText(reply, language);
     } catch (err) {
-        appendChatMessage("error", "Network error: " + err.message);
-        setAssistantStatus("Network error â€” check that Flask is running.");
+        appendChatMessage("error", err.message);
+        setAssistantStatus(err.message);
     } finally {
         isSendingAssistant = false;
         $("assistantSendBtn").disabled = false;
@@ -1125,8 +1178,8 @@ $("assistantForm").addEventListener("submit", e => {
 $("speakToggleBtn").addEventListener("click", () => {
     voiceReplyEnabled = !voiceReplyEnabled;
     $("speakToggleBtn").textContent = voiceReplyEnabled
-        ? "ðŸ”Š Voice: On"
-        : "ðŸ”‡ Voice: Off";
+        ? "Voice: On"
+        : "Voice: Off";
     if (!voiceReplyEnabled && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
     }
@@ -1136,26 +1189,30 @@ function toggleVoiceRecognition() {
     if (!recognition) {
         $("assistantSection").scrollIntoView({ behavior: "smooth", block: "center" });
         $("assistantInput").focus();
-        setAssistantStatus("Voice mic requires Chrome or Edge â€” type your message below.");
+        setAssistantStatus("Voice input requires Chrome or Edge. Type your message below.");
         return;
     }
-    if (isListening) {
-        recognition.stop();
+    if (keepVoiceListening) {
+        keepVoiceListening = false;
+        clearTimeout(recognitionRestartTimer);
+        if (isListening) recognition.stop();
+        else recognition.abort();
         return;
     }
     if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
     }
+    $("assistantInput").value = "";
+    voiceTranscript = "";
+    lastVoiceError = "";
     recognition.lang = $("voiceLang").value;
+    keepVoiceListening = true;
+    setAssistantStatus("Starting microphone...");
     try {
         recognition.start();
     } catch (err) {
-        try {
-            recognition.abort();
-            setTimeout(() => recognition.start(), 120);
-        } catch (retryErr) {
-            setAssistantStatus("Could not start microphone: " + retryErr.message);
-        }
+        keepVoiceListening = false;
+        setAssistantStatus("Could not start microphone: " + err.message);
     }
 }
 
@@ -1167,40 +1224,35 @@ $("topMicBtn").addEventListener("click", () => {
 if (!SpeechRecognition) {
     $("micBtn").disabled = true;
     $("micBtn").title = "Voice input requires Chrome or Edge.";
-    setAssistantStatus("Voice mic needs Chrome/Edge â€” you can still type below.");
+    setAssistantStatus("Voice input needs Chrome or Edge. You can still type below.");
 } else {
     recognition = new SpeechRecognition();
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
 
     recognition.onstart = () => {
         isListening = true;
-        submittedThisSession = false;
         $("micBtn").classList.add("listening");
-        $("micBtn").textContent = "â¹ Stop";
-        $("topMicBtn").textContent = "â¹ Listening...";
-        setAssistantStatus("Listening... speak now.");
+        $("micBtn").textContent = "Stop";
+        $("topMicBtn").textContent = "Stop listening";
+        setAssistantStatus("Listening. Tap Stop when you finish speaking.");
     };
 
     recognition.onresult = event => {
-        let fullTranscript = "";
-        let hasFinal = false;
-
-        for (let i = 0; i < event.results.length; i++) {
-            fullTranscript += event.results[i][0].transcript;
-            if (event.results[i].isFinal) hasFinal = true;
+        let finalText = "";
+        let interimText = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+            const spokenText = event.results[i][0].transcript.trim();
+            if (event.results[i].isFinal) finalText += ` ${spokenText}`;
+            else interimText += ` ${spokenText}`;
         }
 
-        const cleaned = fullTranscript.trim();
+        if (finalText.trim()) voiceTranscript = `${voiceTranscript} ${finalText.trim()}`.trim();
+        const cleaned = `${voiceTranscript} ${interimText.trim()}`.trim();
         $("assistantInput").value = cleaned;
         if (cleaned) {
             setAssistantStatus(`Heard: "${cleaned}"`);
-        }
-
-        if (hasFinal && cleaned && !submittedThisSession) {
-            submittedThisSession = true;
-            sendAssistantMessage(cleaned);
         }
     };
 
@@ -1209,88 +1261,112 @@ if (!SpeechRecognition) {
             "not-allowed": "Microphone permission denied. Allow mic access in browser settings.",
             "no-speech": "No speech detected. Try again closer to the mic.",
             "audio-capture": "No microphone found on this device.",
-            "network": "Speech recognition network error â€” try typing below."
+            "network": "Speech recognition network error. Try typing below."
         };
-        setAssistantStatus(messages[event.error] || "Voice error: " + event.error);
+        const errorMessage = messages[event.error] || "Voice error: " + event.error;
+        if (event.error === "no-speech") {
+            setAssistantStatus("Still listening. Speak now, or tap Stop to finish.");
+            return;
+        }
+        if (event.error !== "aborted") {
+            keepVoiceListening = false;
+            lastVoiceError = errorMessage;
+        }
+        setAssistantStatus(errorMessage);
     };
 
     recognition.onend = () => {
         isListening = false;
-        $("micBtn").classList.remove("listening");
-        $("micBtn").textContent = "ðŸŽ¤ Speak";
-        $("topMicBtn").textContent = "ðŸŽ¤ Speak";
-
-        const pending = $("assistantInput").value.trim();
-        if (pending && !submittedThisSession) {
-            submittedThisSession = true;
-            sendAssistantMessage(pending);
+        if (keepVoiceListening) {
+            recognitionRestartTimer = setTimeout(() => {
+                if (!keepVoiceListening) return;
+                try {
+                    recognition.start();
+                } catch (err) {
+                    keepVoiceListening = false;
+                    setAssistantStatus("Could not restart microphone: " + err.message);
+                    finishVoiceInput();
+                }
+            }, 180);
+            return;
         }
+
+        $("micBtn").classList.remove("listening");
+        $("micBtn").textContent = "Speak";
+        $("topMicBtn").textContent = "Speak";
+        finishVoiceInput(lastVoiceError);
+        lastVoiceError = "";
     };
 
     $("micBtn").addEventListener("click", toggleVoiceRecognition);
 }
 
-// Account access and initial dashboard setup
-let authMode = "login";
-$("authForm").addEventListener("submit", async event => {
-    event.preventDefault();
-    const email = $("authEmail").value.trim();
-    const password = $("authPassword").value;
-    const action = authMode === "register" ? "register" : "login";
-    $("authSubmit").disabled = true;
-    try {
-        if (authMode === "recovery") {
-            await api("/api/auth/password", { method: "PUT", body: JSON.stringify({ password, token: window.resetPasswordToken }) });
-            history.replaceState(null, "", window.location.pathname);
-            authMode = "login"; $("authPassword").value = "";
-            await loadAccountData();
-            return;
-        }
-        const result = await api(`/api/auth/${action}`, { method: "POST", body: JSON.stringify({ email, password }) });
-        await loadAccountData();
-    } catch (err) { $("authMessage").textContent = err.message; }
-    finally { $("authSubmit").disabled = false; }
-});
-
-$("registerBtn").addEventListener("click", () => {
-    authMode = authMode === "register" ? "login" : "register";
-    $("authSubmit").textContent = authMode === "register" ? "Create account" : "Sign in";
-    $("authPassword").autocomplete = authMode === "register" ? "new-password" : "current-password";
-    $("authMessage").textContent = authMode === "register" ? "Create your private account." : "Sign in to open your private dashboard.";
-});
-
-$("forgotBtn").addEventListener("click", async () => {
-    const email = $("authEmail").value.trim();
-    if (!email) { $("authMessage").textContent = "Enter your email first, then choose Forgot password."; return; }
-    try {
-        const result = await api("/api/auth/reset", { method: "POST", body: JSON.stringify({ email }) });
-        $("authMessage").textContent = result.message || "A reset link was sent if the account exists.";
-    } catch (err) { $("authMessage").textContent = err.message; }
-});
-
-$("logoutBtn").addEventListener("click", async () => {
-    try { await api("/api/auth/logout", { method: "POST", body: "{}" }); } catch (_) { /* clear local session regardless */ }
-    transactions = []; budget = 0; showAuth();
-});
-
-const resetToken = new URLSearchParams(window.location.hash.slice(1)).get("reset");
-if (resetToken) {
-    window.resetPasswordToken = resetToken;
-    authMode = "recovery";
-    $("authEmail").required = false;
-    $("authEmail").classList.add("hidden");
-    document.querySelector('label[for="authEmail"]').classList.add("hidden");
-    $("authMessage").textContent = "Choose a new password for your account.";
-    $("authSubmit").textContent = "Update password";
-    $("registerBtn").classList.add("hidden"); $("forgotBtn").classList.add("hidden");
-    showAuth("Choose a new password for your account.");
+function finishVoiceInput(errorMessage = "") {
+    const pending = $("assistantInput").value.trim();
+    if (pending) sendAssistantMessage(pending);
+    else setAssistantStatus(errorMessage || "No speech detected. Tap Speak and try again.");
 }
 
-applyTheme(localStorage.getItem("theme") || "light");
+async function startApplication() {
+    applyTheme(localStorage.getItem("theme") || "light");
+    const token = new URLSearchParams(location.hash.slice(1)).get("reset");
+    if (token) {
+        $("resetForm").classList.remove("hidden");
+        $("authMessage").textContent = "Choose a new password for your account.";
+    }
+    try {
+        const auth = await api("/api/auth/me");
+        csrfToken = auth.csrf_token || "";
+        if (auth.authenticated && !token) {
+            $("authPanel").classList.add("hidden");
+            $("dashboardHeader").classList.remove("hidden");
+            $("dashboardRoot").classList.remove("hidden");
+            $("date").value = todayLocal();
+            toggleCustomCategory(false);
+            renderCalcHistory();
+            updateDashboard();
+            displayTransactions();
+            await loadAccountData();
+        } else {
+            $("authPanel").classList.remove("hidden");
+        }
+    } catch (err) {
+        $("authMessage").textContent = `Could not connect to the server: ${err.message}`;
+    }
+}
+
+async function submitAuth(path) {
+    try {
+        await api(path, { method: "POST", body: JSON.stringify({ email: $("authEmail").value, password: $("authPassword").value }) });
+        location.hash = "";
+        location.reload();
+    } catch (err) { $("authMessage").textContent = err.message; }
+}
+
+$("authForm").addEventListener("submit", event => { event.preventDefault(); submitAuth("/api/auth/login"); });
+$("registerBtn").addEventListener("click", () => submitAuth("/api/auth/register"));
+$("logoutBtn").addEventListener("click", async () => {
+    try { await api("/api/auth/logout", { method: "POST", body: "{}" }); location.reload(); }
+    catch (err) { showToast(err.message); }
+});
+$("forgotPasswordBtn").addEventListener("click", async () => {
+    const email = $("authEmail").value.trim();
+    if (!email) { $("authMessage").textContent = "Enter your email first."; return; }
+    try {
+        const result = await api("/api/auth/reset", { method: "POST", body: JSON.stringify({ email }) });
+        $("authMessage").textContent = result.message || "Check your email for a reset link.";
+    } catch (err) { $("authMessage").textContent = err.message; }
+});
+$("resetForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const token = new URLSearchParams(location.hash.slice(1)).get("reset");
+    try {
+        await api("/api/auth/password", { method: "PUT", body: JSON.stringify({ token, password: $("resetPassword").value }) });
+        location.hash = "";
+        location.reload();
+    } catch (err) { $("authMessage").textContent = err.message; }
+});
+
 $("date").value = todayLocal();
-toggleCustomCategory(false);
-renderCalcHistory();
-updateDashboard();
-displayTransactions();
-api("/api/auth/me").then(state => state.authenticated ? loadAccountData() : showAuth()).catch(() => showAuth());
+startApplication();
 

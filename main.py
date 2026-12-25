@@ -1,14 +1,15 @@
-﻿from datetime import date, timedelta
+from datetime import date, timedelta
 import json
 import os
 import re
 import smtplib
 import uuid
+import secrets
 from datetime import datetime, timezone
 from email.message import EmailMessage
 
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request, url_for
+from flask import Flask, jsonify, render_template, request, url_for, session
 from flask_login import LoginManager, UserMixin, current_user, login_required, login_user, logout_user
 from flask_sqlalchemy import SQLAlchemy
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
@@ -102,8 +103,17 @@ def unauthorized():
 
 
 def set_database_user_scope():
-    if current_user.is_authenticated and db.engine.dialect.name == "postgresql":
-        db.session.execute(text("select set_config('app.user_id', :user_id, true)"), {"user_id": str(current_user.id)})
+    if db.engine.dialect.name == "postgresql":
+        user_id = str(current_user.id) if current_user.is_authenticated else ""
+        db.session.execute(text("select set_config('app.user_id', :user_id, true)"), {"user_id": user_id})
+
+
+def csrf_token():
+    token = session.get("csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["csrf_token"] = token
+    return token
 
 # Gemini AI setup
 API_KEY = os.getenv("GEMINI_API_KEY")
@@ -113,64 +123,64 @@ client = genai.Client(api_key=API_KEY) if API_KEY else None
 
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 AMOUNT_PATTERN = re.compile(
-    r"(?:â‚¹|rs\.?|inr)?\s*(\d+(?:,\d+)+|\d+)(?:\.(\d{1,2}))?\s*(?:rupees?|rs\.?|inr|/-|à°°à±‚à°ªà°¾à°¯à°²à±|à°°à±‚\.?)?",
+    r"(?:₹|rs\.?|inr)?\s*(\d+(?:,\d+)+|\d+)(?:\.(\d{1,2}))?\s*(?:rupees?|rs\.?|inr|/-|రూపాయలు|రూ\.?)?",
     re.IGNORECASE,
 )
 
 INCOME_KEYWORDS = (
     "salary", "received", "earned", "income", "got", "credit", "credited",
     "bonus", "freelance", "profit", "refund", "pocket money",
-    "à°œà±€à°¤à°‚", "à°µà°šà±à°šà°¿à°‚à°¦à°¿", "à°µà°šà±à°šà°¾à°¯à°¿", "à°†à°¦à°¾à°¯à°‚", "à°¸à°‚à°ªà°¾à°¦à°¿à°‚à°šà°¾", "à°¬à±‹à°¨à°¸à±",
+    "జీతం", "వచ్చింది", "వచ్చాయి", "ఆదాయం", "సంపాదించా", "బోనస్",
 )
 
 EXPENSE_KEYWORDS = (
     "spent", "spend", "paid", "pay", "bought", "buy", "purchase", "purchased",
     "cost", "expense", "bill", "recharge", "rent", "ate", "ordered",
-    "à°–à°°à±à°šà±", "à°•à°Ÿà±à°Ÿà°¾à°¨à±", "à°•à±Šà°¨à±à°¨à°¾à°¨à±", "à°‡à°šà±à°šà°¾à°¨à±", "à°ªà±†à°Ÿà±à°Ÿà°¾à°¨à±", "à°šà±‡à°¶à°¾à°¨à±",
+    "ఖర్చు", "కట్టాను", "కొన్నాను", "ఇచ్చాను", "పెట్టాను", "చేశాను",
 )
 
-BUDGET_KEYWORDS = ("budget", "à°¬à°¡à±à°œà±†à°Ÿà±")
+BUDGET_KEYWORDS = ("budget", "బడ్జెట్")
 
 QUESTION_KEYWORDS = (
     "how much", "what is", "what's", "show", "tell me", "summary", "balance",
     "total", "analyze", "analysis", "report", "advice", "suggest", "tip",
-    "how many", "remaining", "left", "à°Žà°‚à°¤", "à°šà±†à°ªà±à°ªà±", "à°šà±‚à°ªà°¿à°‚à°šà±", "à°®à°¿à°—à°¿à°²à°¿à°‚à°¦à°¿",
+    "how many", "remaining", "left", "ఎంత", "చెప్పు", "చూపించు", "మిగిలింది",
 )
 
 CATEGORY_KEYWORDS = (
-    ("Salary", ("salary", "paycheck", "wage", "bonus", "à°œà±€à°¤à°‚")),
-    ("Business", ("business", "profit", "client", "sale", "sales", "freelance", "à°µà±à°¯à°¾à°ªà°¾à°°à°‚")),
+    ("Salary", ("salary", "paycheck", "wage", "bonus", "జీతం")),
+    ("Business", ("business", "profit", "client", "sale", "sales", "freelance", "వ్యాపారం")),
     ("Food", (
         "food", "lunch", "dinner", "breakfast", "snack", "snacks", "tea", "coffee",
         "biryani", "pizza", "burger", "groceries", "grocery", "vegetables", "milk",
         "fruits", "restaurant", "hotel", "zomato", "swiggy", "meal", "rice", "tiffin",
-        "à°­à±‹à°œà°¨", "à°Ÿà°¿à°«à°¿à°¨à±", "à°Ÿà±€", "à°•à°¾à°«à±€", "à°•à±‚à°°à°—à°¾à°¯", "à°ªà°¾à°²à±", "à°•à°¿à°°à°¾à°£à°¾", "à°ªà°‚à°¡à±à°²à±",
+        "భోజన", "టిఫిన్", "టీ", "కాఫీ", "కూరగాయ", "పాలు", "కిరాణా", "పండ్లు",
     )),
     ("Travel", (
         "travel", "bus", "train", "auto", "cab", "taxi", "uber", "ola", "rapido",
         "petrol", "diesel", "fuel", "flight", "metro", "ticket", "fare", "trip",
-        "à°¬à°¸à±à°¸à±", "à°†à°Ÿà±‹", "à°°à±ˆà°²à±", "à°ªà±†à°Ÿà±à°°à±‹à°²à±", "à°¡à±€à°œà°¿à°²à±", "à°ªà±à°°à°¯à°¾à°£", "à°Ÿà°¿à°•à±†à°Ÿà±",
+        "బస్సు", "ఆటో", "రైలు", "పెట్రోల్", "డీజిల్", "ప్రయాణ", "టికెట్",
     )),
     ("Bills", (
         "bill", "bills", "electricity", "current", "power", "water", "internet",
         "wifi", "broadband", "recharge", "mobile bill", "gas", "rent", "emi",
         "subscription", "netflix", "spotify",
-        "à°¬à°¿à°²à±à°²à±", "à°•à°°à±†à°‚à°Ÿà±", "à°…à°¦à±à°¦à±†", "à°°à±€à°›à°¾à°°à±à°œà±", "à°—à±à°¯à°¾à°¸à±", "à°¨à±€à°³à±à°²à±",
+        "బిల్లు", "కరెంట్", "అద్దె", "రీఛార్జ్", "గ్యాస్", "నీళ్లు",
     )),
     ("Medical", (
         "medical", "medicine", "medicines", "doctor", "hospital", "pharmacy",
         "tablet", "tablets", "clinic", "health", "checkup", "test",
-        "à°®à°‚à°¦à±", "à°¡à°¾à°•à±à°Ÿà°°à±", "à°¹à°¾à°¸à±à°ªà°¿à°Ÿà°²à±", "à°†à°¸à±à°ªà°¤à±à°°à°¿",
+        "మందు", "డాక్టర్", "హాస్పిటల్", "ఆస్పత్రి",
     )),
     ("Education", (
         "education", "school", "college", "book", "books", "fee", "fees",
         "course", "tuition", "class", "pen", "notebook", "exam",
-        "à°šà°¦à±à°µà±", "à°«à±€à°œà±", "à°ªà±à°¸à±à°¤à°•", "à°•à°¾à°²à±‡à°œà±€",
+        "చదువు", "ఫీజు", "పుస్తక", "కాలేజీ",
     )),
     ("Shopping", (
         "shopping", "clothes", "shirt", "pant", "dress", "saree", "shoes",
         "amazon", "flipkart", "myntra", "phone", "laptop", "watch", "bag", "gift",
-        "à°·à°¾à°ªà°¿à°‚à°—à±", "à°¬à°Ÿà±à°Ÿà°²", "à°¬à°Ÿà±à°Ÿà°²à±", "à°«à±‹à°¨à±", "à°¬à°¹à±à°®à°¤à°¿",
+        "షాపింగ్", "బట్టల", "బట్టలు", "ఫోన్", "బహుమతి",
     )),
 )
 
@@ -192,32 +202,51 @@ def safe_date(raw_date, fallback):
 
 def format_inr(amount):
     if float(amount).is_integer():
-        return f"â‚¹{int(amount):,}"
-    return f"â‚¹{amount:,.2f}"
+        return f"\u20b9{int(amount):,}"
+    return f"\u20b9{amount:,.2f}"
 
 
 def normalize_action(raw_action, today):
     if not isinstance(raw_action, dict):
         return None
 
-    action_type = str(raw_action.get("type", "")).strip()
+    action_type = str(raw_action.get("type", "")).strip().lower()
 
-    if action_type == "add_transaction":
-        tx = raw_action.get("transaction")
-        if not isinstance(tx, dict):
-            return None
+    if action_type == "add_transaction" or action_type in ("income", "expense"):
+        # Support both nested {"type": "add_transaction", "transaction": {...}}
+        # and flat {"type": "add_transaction", "amount": ..., "category": ...}
+        if isinstance(raw_action.get("transaction"), dict):
+            tx = raw_action["transaction"]
+            tx_type = str(tx.get("type", "expense")).strip().lower()
+        else:
+            tx = raw_action
+            raw_tx_type = (
+                tx.get("transaction_type")
+                or tx.get("tx_type")
+                or tx.get("kind")
+                or (action_type if action_type in ("income", "expense") else "")
+            )
+            tx_type = str(raw_tx_type or "").strip().lower()
+            if tx_type not in ("income", "expense"):
+                hint_text = f"{tx.get('category', '')} {tx.get('note', '')} {tx.get('description', '')}".lower()
+                tx_type = "income" if any(k in hint_text for k in INCOME_KEYWORDS) else "expense"
 
         amt = parse_safe_float(tx.get("amount"))
         if amt is None or amt <= 0:
             return None
 
-        tx_type = str(tx.get("type", "expense")).strip().lower()
         if tx_type not in ("income", "expense"):
             tx_type = "expense"
 
         category = str(tx.get("category", "Other")).strip() or "Other"
-        note = str(tx.get("note", "")).strip()
-        tx_date = safe_date(tx.get("date"), today)
+        note = str(tx.get("note", tx.get("description", ""))).strip()
+        raw_date = str(tx.get("date", tx.get("transaction_date", ""))).strip()
+        if raw_date.lower() in ("today", "ఈరోజు", "నేడు"):
+            tx_date = today
+        elif raw_date.lower() in ("yesterday", "నిన్న"):
+            tx_date = resolve_spoken_date("yesterday", today)
+        else:
+            tx_date = safe_date(raw_date, today)
 
         return {
             "type": "add_transaction",
@@ -306,7 +335,7 @@ def extract_amount_from_clause(clause):
 
 
 def resolve_spoken_date(text_lower, today):
-    if "yesterday" in text_lower or "à°¨à°¿à°¨à±à°¨" in text_lower:
+    if "yesterday" in text_lower or "నిన్న" in text_lower:
         try:
             parsed = date.fromisoformat(today)
             return (parsed - timedelta(days=1)).isoformat()
@@ -332,7 +361,7 @@ def fallback_parse_command(message, today, lang_label):
         amt = extract_amount_from_clause(text)
         if amt is not None:
             reply = (
-                f"à°¨à±†à°²à°µà°¾à°°à±€ à°¬à°¡à±à°œà±†à°Ÿà± {format_inr(amt)} à°—à°¾ à°¸à±†à°Ÿà± à°šà±‡à°¯à°¬à°¡à°¿à°‚à°¦à°¿."
+                f"నెలవారీ బడ్జెట్ {format_inr(amt)} గా సెట్ చేయబడింది."
                 if lang_label == "Telugu"
                 else f"Monthly budget set to {format_inr(amt)}."
             )
@@ -343,7 +372,7 @@ def fallback_parse_command(message, today, lang_label):
 
     clauses = [
         c.strip()
-        for c in re.split(r"\s+(?:and|à°®à°°à°¿à°¯à±)\s+|(?<!\d),|,(?!\d)|;", text, flags=re.IGNORECASE)
+        for c in re.split(r"\s+(?:and|మరియు)\s+|(?<!\d),|,(?!\d)|;", text, flags=re.IGNORECASE)
         if c.strip()
     ]
 
@@ -361,14 +390,13 @@ def fallback_parse_command(message, today, lang_label):
         c_expense = any(kw in clause_lower for kw in EXPENSE_KEYWORDS)
         category = detect_category(clause_lower)
 
-        # Avoid guessing on vague numbers with no income/expense/category signal
         if not (c_income or c_expense or has_income or has_expense or category != "Other"):
             continue
 
         if c_income or (has_income and not c_expense):
             tx_type = "income"
             if category == "Other":
-                category = "Salary" if "salary" in clause_lower or "à°œà±€à°¤à°‚" in clause_lower else "Other"
+                category = "Salary" if "salary" in clause_lower or "జీతం" in clause_lower else "Other"
         else:
             tx_type = "expense"
 
@@ -376,7 +404,7 @@ def fallback_parse_command(message, today, lang_label):
             resolve_spoken_date(clause_lower, today)
             if (
                 "yesterday" in clause_lower
-                or "à°¨à°¿à°¨à±à°¨" in clause_lower
+                or "నిన్న" in clause_lower
                 or re.search(r"\b\d{4}-\d{2}-\d{2}\b", clause_lower)
             )
             else default_date
@@ -400,9 +428,9 @@ def fallback_parse_command(message, today, lang_label):
 
     joined = ", ".join(summaries)
     if lang_label == "Telugu":
-        reply = f"à°œà±‹à°¡à°¿à°‚à°šà°¬à°¡à°¿à°‚à°¦à°¿: {joined}."
+        reply = f"డ్రాఫ్ట్ సిద్ధంగా ఉంది: {joined}. సమీక్షించి Add Transaction నొక్కండి."
     else:
-        reply = f"Added: {joined}."
+        reply = f"Draft ready: {joined}. Review and click Add Transaction to save."
     return reply, actions
 
 
@@ -423,8 +451,12 @@ def extract_actions_from_payload(parsed, today):
 
 @app.before_request
 def establish_user_scope():
-    if current_user.is_authenticated:
-        set_database_user_scope()
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        expected = session.get("csrf_token", "")
+        supplied = request.headers.get("X-CSRF-Token", "")
+        if not expected or not secrets.compare_digest(expected, supplied):
+            return jsonify({"error": "Your session token expired. Refresh the page and try again."}), 403
+    set_database_user_scope()
 
 @app.route("/")
 def home():
@@ -432,8 +464,8 @@ def home():
 
 @app.route("/api/auth/me")
 def auth_me():
-    if not current_user.is_authenticated: return jsonify({"authenticated": False})
-    return jsonify({"authenticated": True, "user": {"email": current_user.email}})
+    if not current_user.is_authenticated: return jsonify({"authenticated": False, "csrf_token": csrf_token()})
+    return jsonify({"authenticated": True, "csrf_token": csrf_token(), "user": {"email": current_user.email}})
 
 @app.route("/api/auth/register", methods=["POST"])
 def register():
@@ -452,6 +484,8 @@ def register():
         db.session.rollback()
         return jsonify({"error": "Could not create account. Please try again."}), 500
     login_user(user, remember=True, duration=timedelta(days=30))
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    set_database_user_scope()
     return jsonify({"ok": True, "user": {"email": user.email}}), 201
 
 @app.route("/api/auth/login", methods=["POST"])
@@ -463,12 +497,16 @@ def login():
     user = User.query.filter_by(email=email).first()
     if not user or not check_password_hash(user.password_hash, password): return jsonify({"error": "Email or password was not correct."}), 401
     login_user(user, remember=True, duration=timedelta(days=30))
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    set_database_user_scope()
     return jsonify({"ok": True, "user": {"email": user.email}})
 
 @app.route("/api/auth/logout", methods=["POST"])
 @login_required
 def logout():
     logout_user()
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    set_database_user_scope()
     return jsonify({"ok": True})
 
 @app.route("/api/auth/reset", methods=["POST"])
@@ -510,6 +548,8 @@ def reset_password():
     from werkzeug.security import generate_password_hash
     user.password_hash = generate_password_hash(password)
     db.session.commit(); login_user(user, remember=True, duration=timedelta(days=30))
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    set_database_user_scope()
     return jsonify({"ok": True, "user": {"email": user.email}})
 
 @app.route("/api/data", methods=["GET", "DELETE"])
@@ -526,7 +566,7 @@ def account_data():
     transactions = Transaction.query.filter_by(user_id=user_id).order_by(Transaction.transaction_date.desc(), Transaction.created_at.desc()).all()
     budget = MonthlyBudget.query.filter_by(user_id=user_id, month=today.month, year=today.year).first()
     goal = SavingsGoal.query.filter_by(user_id=user_id).order_by(SavingsGoal.created_at.desc()).first()
-    tx_json = [{"id": tx.id, "type": tx.type, "category": tx.category, "amount": float(tx.amount), "transaction_date": tx.transaction_date.isoformat(), "payment_mode": tx.payment_mode, "description": tx.description} for tx in transactions]
+    tx_json = [transaction_json(tx) for tx in transactions]
     goal_json = {"goal_name": goal.goal_name, "target_amount": float(goal.target_amount), "current_amount": float(goal.current_amount)} if goal else {"goal_name": "", "target_amount": 0, "current_amount": 0}
     return jsonify({"transactions": tx_json, "budget": float(budget.budget_amount) if budget else 0, "goal": goal_json, "user": {"email": current_user.email}})
 
@@ -542,7 +582,16 @@ def transaction_payload(data):
     return {"type": tx_type, "category": category, "amount": round(amount, 2), "transaction_date": parsed_date, "payment_mode": mode, "description": note}
 
 def transaction_json(tx):
-    return {"id": tx.id, "type": tx.type, "category": tx.category, "amount": float(tx.amount), "transaction_date": tx.transaction_date.isoformat(), "payment_mode": tx.payment_mode, "description": tx.description}
+    return {
+        "id": tx.id,
+        "type": tx.type,
+        "category": tx.category,
+        "amount": float(tx.amount),
+        "transaction_date": tx.transaction_date.isoformat(),
+        "payment_mode": tx.payment_mode,
+        "description": tx.description,
+        "created_at": tx.created_at.isoformat() if tx.created_at else "",
+    }
 
 @app.route("/api/transactions", methods=["POST"])
 @login_required
@@ -600,25 +649,149 @@ def put_goal():
     db.session.commit()
     return jsonify(result)
 
+def local_assistant_reply(message, today, user_id):
+    lower = message.lower()
+    today_date = date.fromisoformat(today)
+    month_start = today_date.replace(day=1)
+    if "previous month" in lower or "last month" in lower or "past month" in lower:
+        month_end = month_start - timedelta(days=1)
+        month_start = month_end.replace(day=1)
+        period_label = month_start.strftime("%B %Y")
+        period_transactions = [
+            tx for tx in Transaction.query.filter_by(user_id=user_id).all()
+            if month_start <= tx.transaction_date <= month_end
+        ]
+    elif "this month" in lower or "current month" in lower or "monthly" in lower:
+        period_label = "this month"
+        period_transactions = [
+            tx for tx in Transaction.query.filter_by(user_id=user_id).all()
+            if month_start <= tx.transaction_date <= today_date
+        ]
+    else:
+        period_label = "all recorded time"
+        period_transactions = Transaction.query.filter_by(user_id=user_id).all()
+
+    if any(word in lower for word in ("category", "most", "highest", "largest")) and any(word in lower for word in ("spend", "expense", "cost", "category")):
+        totals = {}
+        for tx in period_transactions:
+            if tx.type == "expense":
+                totals[tx.category] = totals.get(tx.category, 0) + float(tx.amount)
+        if not totals:
+            return f"There are no recorded expenses for {period_label}."
+        category, amount = max(totals.items(), key=lambda item: item[1])
+        return f"Your highest expense category for {period_label} is {category}, at {format_inr(amount)}."
+
+    if "balance" in lower or "left over" in lower or "leftover" in lower:
+        income = sum(float(tx.amount) for tx in period_transactions if tx.type == "income")
+        expenses = sum(float(tx.amount) for tx in period_transactions if tx.type == "expense")
+        return f"Your recorded balance for {period_label} is {format_inr(income - expenses)}."
+
+    if "income" in lower or "earned" in lower or "salary" in lower:
+        total = sum(float(tx.amount) for tx in period_transactions if tx.type == "income")
+        return f"Your recorded income for {period_label} is {format_inr(total)}."
+
+    if any(word in lower for word in ("spend", "spent", "expense", "expenses", "cost")):
+        total = sum(float(tx.amount) for tx in period_transactions if tx.type == "expense")
+        return f"Your recorded expenses for {period_label} total {format_inr(total)}."
+
+    return "I can record an income or expense, or answer questions about spending, income, balance, and categories."
+
+
 @app.route("/ask", methods=["POST"])
 @login_required
 def ask():
-    data = request.get_json(silent=True) or {}; message = str(data.get("message", "")).strip()
-    if not message or len(message) > 1000: return jsonify({"error": "Enter a short voice request."}), 400
-    language = str(data.get("language", "en-IN")); today = date.today().isoformat(); lang_label = "Telugu" if language.startswith("te") else "English"
+    data = request.get_json(silent=True) or {}
+    message = str(data.get("message", "")).strip()
+    if not message or len(message) > 1000:
+        return jsonify({"error": "Enter a short voice request."}), 400
+
+    today = safe_date(data.get("today"), date.today().isoformat())
+    language = str(data.get("language", "en-IN"))
+    lang_label = "Telugu" if language.startswith("te") else "English"
+    user_id = str(current_user.id)
+
+    user_txs = (
+        Transaction.query.filter_by(user_id=user_id)
+        .order_by(Transaction.transaction_date.desc(), Transaction.created_at.desc())
+        .all()
+    )
+    today_date = date.fromisoformat(today)
+    budget_row = MonthlyBudget.query.filter_by(
+        user_id=user_id, month=today_date.month, year=today_date.year
+    ).first()
+    budget_num = float(budget_row.budget_amount) if budget_row else 0.0
+
     if not client:
         parsed = fallback_parse_command(message, today, lang_label)
-        if parsed: return jsonify({"reply": parsed[0], "actions": parsed[1], "source": "local"})
-        return jsonify({"error": "Gemini is not configured. Add GEMINI_API_KEY to the server environment."}), 503
-    rules = ("You are a voice transaction entry assistant, not a finance chatbot. Extract transaction drafts and return JSON {reply, actions}. For clear income or expense requests output add_transaction actions with type, amount, category, date and note. Do not create a transaction if type or amount is uncertain. For questions or anything without a clear transaction, return no actions and ask the user to describe an income or expense. Never return budget actions. Use today's date when omitted. " + f"Reply briefly in {lang_label}.")
+        if parsed:
+            actions = [a for a in parsed[1] if a.get("type") == "add_transaction"]
+            if actions:
+                return jsonify({"reply": parsed[0], "actions": actions, "source": "local"})
+        return jsonify({"reply": local_assistant_reply(message, today, user_id), "actions": [], "source": "local"})
+
+    tx_dicts = [transaction_json(tx) for tx in user_txs]
+    context = build_financial_context(tx_dicts, budget_num, today, lang_label)
+
+    rules = (
+        "You are Smart Expense Tracker AI, a concise personal finance voice assistant "
+        "using Indian Rupees (INR). Reply briefly (1-2 short sentences) suitable for reading aloud "
+        f"in {lang_label}.\n"
+        "Always return a valid JSON object matching this EXACT schema:\n"
+        '{"reply": "string", "actions": [{"type": "add_transaction", '
+        '"transaction": {"type": "expense" or "income", "category": "string", '
+        '"amount": positive number, "date": "YYYY-MM-DD", "note": "short description"}}]}\n'
+        "Rules:\n"
+        "- For clear income or expense requests (e.g. 'Spent 250 on lunch', 'Received 2000 salary'), "
+        "include one add_transaction item in 'actions' using the exact nested 'transaction' object above.\n"
+        "- Prefer categories: Food, Travel, Shopping, Education, Medical, Bills, Salary, Business, "
+        "or a short custom category name if none fit.\n"
+        f"- Use today's date '{today}' when no date is specified, and subtract 1 day for yesterday.\n"
+        "- Do NOT say 'Added' — instead say 'Draft ready for review' because the user reviews before saving.\n"
+        "- Do NOT create an action if the type or amount is missing or uncertain.\n"
+        "- For questions about spending, income, balance, or budget, set 'actions' to [] and answer "
+        "accurately using the provided Context JSON.\n"
+        "- Never return budget actions."
+    )
+
+    prompt = (
+        f"Context JSON:\n{json.dumps(context, ensure_ascii=False)}\n\n"
+        f"User request:\n{message}"
+    )
+
     try:
-        response = client.models.generate_content(model=GEMINI_MODEL, contents=message, config=types.GenerateContentConfig(system_instruction=rules, response_mime_type="application/json"))
-        parsed = json.loads(response.text or "{}"); actions = [a for a in extract_actions_from_payload(parsed, today) if a.get("type") == "add_transaction"]
-        return jsonify({"reply": str(parsed.get("reply", "Review the suggested transaction.")), "actions": actions, "source": "ai"})
-    except Exception:
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=rules,
+                response_mime_type="application/json",
+            ),
+        )
+        raw_text = (response.text or "").strip()
+        if raw_text.startswith("```"):
+            raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.IGNORECASE).strip()
+
+        parsed = json.loads(raw_text or "{}")
+        if not isinstance(parsed, dict):
+            parsed = {}
+        actions = [
+            a for a in extract_actions_from_payload(parsed, today)
+            if a.get("type") == "add_transaction"
+        ]
+        reply = str(parsed.get("reply", "")).strip() or (
+            "Draft ready. Review the fields and click Add Transaction to save."
+            if actions
+            else "I can record an income or expense, or answer questions about your spending."
+        )
+        return jsonify({"reply": reply, "actions": actions, "source": "ai"})
+    except Exception as exc:
+        print("AI ERROR:", type(exc).__name__, str(exc))
         parsed = fallback_parse_command(message, today, lang_label)
-        if parsed: return jsonify({"reply": parsed[0], "actions": parsed[1], "source": "local"})
-        return jsonify({"error": "I could not identify a certain transaction. Please try again."}), 422
+        if parsed:
+            actions = [a for a in parsed[1] if a.get("type") == "add_transaction"]
+            if actions:
+                return jsonify({"reply": parsed[0], "actions": actions, "source": "local"})
+        return jsonify({"reply": local_assistant_reply(message, today, user_id), "actions": [], "source": "local"})
 
 with app.app_context():
     if db.engine.dialect.name == "sqlite": db.create_all()

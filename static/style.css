@@ -499,10 +499,14 @@ button:disabled {
 .amount-with-calc {
     display: flex;
     gap: 6px;
+    width: 100%;
 }
 
 .amount-with-calc input {
     flex: 1;
+    min-width: 0;
+    color: var(--text);
+    opacity: 1;
 }
 
 .mini-calc-btn {
@@ -842,15 +846,13 @@ button:disabled {
     border: 1px solid var(--surface-border);
 }
 
-#budgetProgress, #goalProgress {
+#budgetProgress {
     height: 100%;
     width: 0%;
     border-radius: 999px;
     background: var(--income);
     transition: width 0.35s ease, background 0.3s ease;
 }
-
-#goalProgress { background: var(--gradient-hero); }
 
 .meta-text {
     font-size: 13px;
@@ -873,7 +875,7 @@ button:disabled {
 /* Transaction Table */
 .toolbar {
     display: grid;
-    grid-template-columns: 1.8fr 1fr 1fr 1fr;
+    grid-template-columns: 1.8fr 1fr 1fr 1fr 1fr;
     gap: 9px;
     margin-bottom: 14px;
 }
@@ -1129,6 +1131,65 @@ tbody tr:last-child td { border-bottom: none; }
 }
 
 /* Toast */
+.history-button-row {
+    display: flex;
+    justify-content: flex-end;
+    margin: 0 0 12px;
+}
+
+.money-tips-card {
+    margin-top: 16px;
+    padding: 14px;
+    border: 1px solid var(--surface-border);
+    border-radius: 14px;
+    background: var(--surface-soft);
+}
+
+.money-tips-card h3 {
+    margin: 0 0 8px;
+    font-size: 14px;
+}
+
+.money-tips-card ul {
+    margin: 0;
+    padding-left: 20px;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.55;
+}
+
+.money-tips-card li + li {
+    margin-top: 6px;
+}
+
+.previous-month-panel {
+    max-width: 760px;
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+}
+
+.previous-month-panel .table-wrap {
+    max-height: 55vh;
+    overflow: auto;
+}
+
+.site-footer {
+    width: fit-content;
+    margin: 8px auto 24px;
+    padding: 7px 13px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #1e3a8a, #334155);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+}
+
+.site-footer strong { font-size: 12px; }
+.credit-v { color: #60a5fa; }
+.credit-b { color: #fb7185; }
+.credit-t { color: #fff; }
+
 .toast {
     position: fixed;
     bottom: 22px;
